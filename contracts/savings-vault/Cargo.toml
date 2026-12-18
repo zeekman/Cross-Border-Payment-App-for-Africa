@@ -8,6 +8,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 soroban-sdk = { workspace = true }
+afripay-governance = { path = "../afripay-governance" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

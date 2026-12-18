@@ -9,15 +9,8 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 soroban-sdk = { workspace = true }
 afripay-types = { path = "../afripay-types" }
+afripay-governance = { path = "../afripay-governance" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
-dispute-resolution-contract = { path = "../dispute-resolution" }
-soroban-sdk = { version = "20.5.0", features = ["testutils"] }
 dispute-resolution-contract = { path = "../dispute-resolution", features = ["testutils"] }
-
-[profile.release]
-opt-level = "z"
-lto = true
-codegen-units = 1
-strip = true
