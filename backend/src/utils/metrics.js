@@ -72,6 +72,25 @@ const afripayHorizonDuration = new client.Histogram({
   registers: [registry],
 });
 
+const outboxLagSeconds = new client.Gauge({
+  name: 'afripay_outbox_lag_seconds',
+  help: 'Age in seconds of the oldest undispatched outbox event',
+  registers: [registry],
+});
+
+const outboxPendingEvents = new client.Gauge({
+  name: 'afripay_outbox_pending_events',
+  help: 'Number of outbox events awaiting dispatch',
+  registers: [registry],
+});
+
+const outboxDispatchTotal = new client.Counter({
+  name: 'afripay_outbox_dispatch_total',
+  help: 'Outbox dispatch attempts by consumer and outcome',
+  labelNames: ['consumer', 'status'],
+  registers: [registry],
+});
+
 const activeUsers = new client.Gauge({
   name: 'afripay_active_users',
   help: 'Users with sessions active in last 5 minutes',
@@ -313,4 +332,7 @@ module.exports = {
   jobIntervalSeconds,
   jobItemsProcessedTotal,
   fraudRuleErrorsTotal,
+  outboxLagSeconds,
+  outboxPendingEvents,
+  outboxDispatchTotal,
 };
