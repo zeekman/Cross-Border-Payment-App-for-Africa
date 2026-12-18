@@ -77,8 +77,6 @@ const MAX_ARBITRATORS: u32 = 7;
 /// Maximum number of evidence entries each party may submit per dispute.
 const MAX_EVIDENCE_PER_PARTY: u32 = 5;
 
-/// Maximum number of evidence entries returned by one [`get_evidence`] call.
-const MAX_EVIDENCE_PAGE: u32 = 20;
 
 /// Default quorum threshold in basis points (6001 = strictly more than 60 %).
 const DEFAULT_QUORUM_BPS: u32 = 6_001;
@@ -1372,10 +1370,10 @@ impl DisputeResolutionContract {
     }
 
     /// Page through a dispute's evidence in submission order, starting at
-    /// index `start`. At most `MAX_EVIDENCE_PAGE` entries are returned.
+    /// index `start`. At most `afripay_types::MAX_PAGE_SIZE` entries are returned.
     pub fn get_evidence(env: Env, dispute_id: u64, start: u32, limit: u32) -> Vec<EvidenceEntry> {
         let count = Self::get_evidence_count(env.clone(), dispute_id);
-        let limit = if limit > MAX_EVIDENCE_PAGE { MAX_EVIDENCE_PAGE } else { limit };
+        let limit = afripay_types::clamp_limit(limit);
         let end = start.saturating_add(limit).min(count);
         let mut out: Vec<EvidenceEntry> = Vec::new(&env);
         let mut i = start;
@@ -1832,16 +1830,11 @@ impl DisputeResolutionContract {
     /// Get paginated dispute IDs for a user (as sender or recipient).
     /// Limit capped at 50 per call.
     pub fn get_disputes_for_user(env: Env, user: Address, start: u32, limit: u32) -> Vec<u64> {
-        let capped_limit = if limit > 50 { 50 } else { limit };
+        let capped_limit = afripay_types::clamp_limit(limit);
         let user_disputes: Vec<u64> = env.storage().persistent()
             .get(&DataKey::UserDisputes(user))
             .unwrap_or_else(|| Vec::new(&env));
-        
-        let total = user_disputes.len();
-        let actual_start = start.min(total);
-        let actual_end = actual_start.saturating_add(capped_limit).min(total);
-        
-        let actual_start = if start > total { total } else { start };
+
         let total: u32 = user_disputes.len();
         let actual_start = start.min(total);
         let actual_end = actual_start.saturating_add(capped_limit).min(total);
@@ -1858,7 +1851,7 @@ impl DisputeResolutionContract {
     /// Get all disputes with pagination (admin-accessible, public data).
     /// Uses TotalDisputes counter for offset-based pagination.
     pub fn get_all_disputes(env: Env, start: u32, limit: u32) -> Vec<u64> {
-        let capped_limit = if limit > 50 { 50 } else { limit };
+        let capped_limit = afripay_types::clamp_limit(limit);
         let total_disputes: u64 = env.storage().persistent().get(&DataKey::TotalDisputes).unwrap_or(0);
         
         let actual_start = (start as u64).min(total_disputes);
