@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "afripay-types",
+    "afripay-governance",
     "agent-escrow",
     "dispute-resolution",
     "escrow",
