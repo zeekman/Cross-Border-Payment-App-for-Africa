@@ -96,12 +96,10 @@ jobs:
 
     - name: Audit dependencies (backend)
       if: matrix.component == 'backend'
-      # continue-on-error: known pre-existing advisories in transitive deps
-      # (e.g. ws, uuid via node-cron); informational until addressed in a follow-up
-      continue-on-error: true
+      # Fails on high/critical production advisories unless allow-listed
+      # (with a reason and expiry date) in .audit-allowlist.json.
       run: |
-        cd backend
-        npm audit --audit-level=high
+        node scripts/audit-gate.js backend
 
     - name: Check for undeclared dependencies (backend)
       if: matrix.component == 'backend'
@@ -163,12 +161,10 @@ jobs:
 
     - name: Audit dependencies (frontend)
       if: matrix.component == 'frontend'
-      # continue-on-error: known pre-existing advisories in transitive deps
-      # (e.g. ws, websocket-driver via react-scripts/webpack-dev-server); informational for now
-      continue-on-error: true
+      # Fails on high/critical production advisories unless allow-listed
+      # (with a reason and expiry date) in .audit-allowlist.json.
       run: |
-        cd frontend
-        npm audit --audit-level=high
+        node scripts/audit-gate.js frontend
 
     - name: Smoke test (frontend)
       if: matrix.component == 'frontend'
