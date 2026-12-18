@@ -118,6 +118,25 @@ const ledgerListenerLastEventTimestampSeconds = new client.Gauge({
   registers: [registry],
 });
 
+// Stream health for the single ledger-level payments stream (issue #1675).
+const ledgerListenerConnected = new client.Gauge({
+  name: 'ledger_listener_connected',
+  help: '1 while the ledger payments stream is open, 0 otherwise',
+  registers: [registry],
+});
+
+const ledgerListenerReconnectsTotal = new client.Counter({
+  name: 'ledger_listener_reconnects_total',
+  help: 'Total reconnects of the ledger payments stream',
+  registers: [registry],
+});
+
+const ledgerListenerLagSeconds = new client.Gauge({
+  name: 'ledger_listener_lag_seconds',
+  help: 'Seconds between the newest payment on Horizon and the newest payment the listener stream has delivered',
+  registers: [registry],
+});
+
 // Durable webhook delivery queue (BE-217), same pattern as the email queue gauge.
 const webhookQueueDepth = new client.Gauge({
   name: 'afripay_webhook_queue_depth',
