@@ -405,7 +405,7 @@ impl AgentEscrowContract {
     /// `start` is the 0-based index; `limit` is capped at 100.
     pub fn get_registered_agents(env: Env, start: u32, limit: u32) -> soroban_sdk::Vec<Address> {
         Self::bump_instance(&env);
-        let cap = if limit > 100 { 100 } else { limit };
+        let cap = afripay_types::clamp_limit(limit);
         let list: soroban_sdk::Vec<Address> = Self::get_persistent(&env, &DataKey::AgentList)
             .unwrap_or(soroban_sdk::Vec::new(&env));
         let mut out: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);

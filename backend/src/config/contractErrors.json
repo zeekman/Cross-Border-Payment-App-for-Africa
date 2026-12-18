@@ -1,6 +1,15 @@
 {
-  "_doc": "BE-220: Soroban contract failure -> API error mapping. Keys under each contract are contract error numbers (Error(Contract, #N)); 'panics' maps lowercase panic-message substrings. 'common' applies to every contract.",
+  "_doc": "BE-220: Soroban contract failure -> API error mapping. Keys under each contract are contract error numbers (Error(Contract, #N)); 'panics' maps lowercase panic-message substrings. 'common' applies to every contract; codes 900-999 are reserved for the shared afripay-governance GovernanceError.",
   "common": {
+    "codes": {
+      "900": { "http": 409, "code": "UPGRADE_ALREADY_PENDING", "message": "An upgrade is already pending" },
+      "901": { "http": 409, "code": "UPGRADE_TIMELOCK_NOT_ELAPSED", "message": "The upgrade timelock has not elapsed" },
+      "902": { "http": 404, "code": "NO_PENDING_UPGRADE", "message": "No upgrade is pending" },
+      "903": { "http": 503, "code": "CONTRACT_PAUSED", "message": "This service is temporarily paused for maintenance. Please try again later" },
+      "904": { "http": 409, "code": "CONTRACT_ALREADY_PAUSED", "message": "The contract is already paused" },
+      "905": { "http": 409, "code": "CONTRACT_NOT_PAUSED", "message": "The contract is not paused" },
+      "906": { "http": 400, "code": "INVALID_MIGRATION_VERSION", "message": "Invalid contract migration version" }
+    },
     "panics": {
       "contract is paused": { "http": 503, "code": "CONTRACT_PAUSED", "message": "The contract is temporarily paused" },
       "paused": { "http": 503, "code": "CONTRACT_PAUSED", "message": "The contract is temporarily paused" },
