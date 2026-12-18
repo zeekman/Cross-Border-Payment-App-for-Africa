@@ -52,7 +52,12 @@ const paymentSendValidators = require('./validators/paymentSendValidators');
 
 const logger = require('./utils/logger');
 const { resolveTrustProxy } = require('./utils/trustProxy');
-const { runHealthChecks, runDeepHealthChecks } = require('./services/health');
+const {
+  runHealthChecks,
+  runDeepHealthChecks,
+  runLivenessCheck,
+  runReadinessChecks,
+} = require('./services/health');
 
 const app = express();
 // req.ip drives rate limiting, the admin IP allow-list and geo-restriction,
@@ -284,6 +289,50 @@ app.get('/health', async (req, res) => {
     });
   } catch {
     res.status(503).json({ status: 'degraded' });
+  }
+});
+
+/**
+ * @openapi
+ * /health/live:
+ *   get:
+ *     summary: Liveness probe
+ *     description: >
+ *       Process/event-loop only. Never calls the database, Redis, Horizon or
+ *       any other external service, so it stays 200 during dependency outages.
+ *       Excluded from auth and rate limiting.
+ *     tags: [Health]
+ *     responses:
+ *       200:
+ *         description: Process is alive
+ */
+app.get('/health/live', (req, res) => {
+  res.status(200).json(runLivenessCheck());
+});
+
+/**
+ * @openapi
+ * /health/ready:
+ *   get:
+ *     summary: Readiness probe
+ *     description: >
+ *       Checks the database, migrations, Redis and Horizon/RPC. Returns
+ *       status ok/degraded/down. 503 when the database is down, 200 with
+ *       degraded when only Redis (or Horizon) is down. Excluded from auth and
+ *       rate limiting.
+ *     tags: [Health]
+ *     responses:
+ *       200:
+ *         description: Ready (ok or degraded)
+ *       503:
+ *         description: Database is down
+ */
+app.get('/health/ready', async (req, res) => {
+  try {
+    const health = await runReadinessChecks();
+    res.status(health.status === 'down' ? 503 : 200).json(health);
+  } catch {
+    res.status(503).json({ status: 'down' });
   }
 });
 
