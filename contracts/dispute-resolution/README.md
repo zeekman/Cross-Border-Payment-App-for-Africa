@@ -74,3 +74,45 @@ Refunds `dispute.amount` to `dispute.funds_owner` when the dispute has expired w
 ### `finalize_resolution(dispute_id)` / `resolve_appeal(dispute_id)` / `cast_vote(dispute_id, vote)`
 
 Resolve the dispute according to the panel's decision. Payouts follow the recorded `funds_owner` attribution so that funds cannot leak to a party that did not supply them.
+
+## Errors
+
+Every failure is a typed `Error` (`src/errors.rs`) raised with `panic_with_error!`, so clients see `Error(Contract, #N)`. Codes are stable and are never renumbered or reused; new variants are appended. The backend maps them in `backend/src/config/contractErrors.json` → `disputeResolution.codes`.
+
+| Code | Variant | Meaning |
+|---|---|---|
+| 1 | `AlreadyInitialized` | Contract is already initialized |
+| 2 | `NotInitialized` | Contract has not been initialized |
+| 3 | `InvalidAmount` | Amount must be positive |
+| 4 | `NotParty` | Caller is not the sender, recipient or agent of the dispute |
+| 5 | `InsufficientFilingFee` | Balance does not cover the filing fee |
+| 6 | `InsufficientBalance` | Balance does not cover amount plus filing fee |
+| 7 | `EvidenceTooLarge` | Evidence URI exceeds the maximum size |
+| 8 | `EvidenceLimitReached` | Party already submitted the maximum evidence items |
+| 9 | `DisputeNotOpen` | Dispute is not in the Open state |
+| 10 | `DeadlinePassed` | Dispute deadline has passed |
+| 11 | `NotArbitrator` | Caller is not the arbitrator |
+| 12 | `NotSuperArbitrator` | Caller is not the super arbitrator |
+| 13 | `ArbitratorIsParty` | Arbitrator is a party to the dispute |
+| 14 | `AppealAlreadyFiled` | An appeal was already filed |
+| 15 | `NotInAppealWindow` | Dispute is not in the appeal window |
+| 16 | `AppealWindowClosed` | Appeal window has closed |
+| 17 | `AppealWindowOpen` | Appeal window has not closed yet |
+| 18 | `NotUnderAppeal` | Dispute is not under appeal |
+| 19 | `NoAgent` | Dispute has no payout agent |
+| 20 | `EscrowContractNotRegistered` | Caller is not the registered escrow contract |
+| 21 | `NotAdmin` | Caller is not the admin |
+| 22 | `NotAwaitingFinalization` | Dispute is not awaiting finalization |
+| 23 | `NotDisputeAgent` | Caller is not the dispute's agent |
+| 24 | `NotDisputeSender` | Caller is not the dispute's sender |
+| 25 | `DeadlineNotElapsed` | Resolution deadline has not elapsed |
+| 26 | `FilingFeeTooHigh` | Filing fee exceeds 50 USDC |
+| 27 | `NotPendingArbitrator` | Caller is not the pending arbitrator |
+| 28 | `DisputeAlreadySettled` | Dispute is already settled |
+| 29 | `SuperArbitratorNotParty` | Super arbitrator is not conflicted on this dispute |
+| 30 | `NotPanelArbitrator` | Caller is not a registered panel arbitrator |
+| 31 | `AlreadyVoted` | Arbitrator has already voted |
+| 32 | `PanelFull` | Arbitrator panel is full (max 7) |
+| 33 | `ArbitratorAlreadyInPanel` | Arbitrator is already in the panel |
+| 34 | `ArbitratorNotInPanel` | Arbitrator is not in the panel |
+| 35 | `InvalidQuorum` | Quorum must be between 1 and 10000 bps |
