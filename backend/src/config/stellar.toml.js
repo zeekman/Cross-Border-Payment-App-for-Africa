@@ -5,11 +5,14 @@ module.exports = function generateStellarToml() {
     : 'Public Global Stellar Network ; September 2015';
   const domain = process.env.FEDERATION_DOMAIN || 'afripay.com';
   const horizonUrl = process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org';
+  const quoteServerEnabled = process.env.SEP38_ENABLED !== 'false';
+  const quoteServerUrl = process.env.ANCHOR_QUOTE_SERVER || `https://${domain}/api/sep38`;
 
   return `# AfriPay Stellar Configuration
 FEDERATION_SERVER = "https://${domain}/api/payments/resolve-federation?q={q}&type={type}"
 HORIZON_SERVER = "${horizonUrl}"
 NETWORK_PASSPHRASE = "${networkPassphrase}"
+${quoteServerEnabled ? `ANCHOR_QUOTE_SERVER = "${quoteServerUrl}"\n` : ''}
 
 [[CURRENCIES]]
 code = "XLM"
