@@ -238,10 +238,14 @@ const swaggerOptions = {
     }
   },
   apis: [path.join(__dirname, 'routes/*.js'), path.join(__dirname, 'app.js')]
-  apis: ['./src/routes/*.js']
 };
 
 const specs = swaggerJsdoc(swaggerOptions);
+
+// Exposed so tests can validate the generated spec and check route coverage
+// without booting the HTTP server.
+app.locals.swaggerSpec = specs;
+app.locals.swaggerOptions = swaggerOptions;
 
 app.use('/api/docs', (req, res, next) => {
   res.removeHeader('Content-Security-Policy');
