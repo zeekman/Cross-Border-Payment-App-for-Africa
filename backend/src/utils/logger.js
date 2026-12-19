@@ -10,10 +10,11 @@ const logger = createLogger({
         format.colorize(),
         format.timestamp({ format: 'HH:mm:ss' }),
         format.errors({ stack: true }),
-        format.printf(({ timestamp, level, message, requestId, ...meta }) => {
+        format.printf(({ timestamp, level, message, requestId, traceId, ...meta }) => {
           const rid = requestId ? ` [${requestId}]` : '';
+          const tid = traceId ? ` [trace:${traceId}]` : '';
           const extra = Object.keys(meta).length ? ' ' + JSON.stringify(meta) : '';
-          return `${timestamp} ${level}${rid}: ${message}${extra}`;
+          return `${timestamp} ${level}${rid}${tid}: ${message}${extra}`;
         })
       ),
   transports: [new transports.Console()],

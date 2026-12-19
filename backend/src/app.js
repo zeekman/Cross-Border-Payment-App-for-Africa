@@ -6,6 +6,7 @@ const cookieParser = require('cookie-parser');
 const Sentry = require('@sentry/node');
 
 const requestId = require('./middleware/requestId');
+const { tracingMiddleware } = require('./utils/tracing');
 const { isSorobanError, toApiError } = require('./utils/sorobanErrors');
 const metricsMiddleware = require('./middleware/metricsMiddleware');
 const errorHandler = require('./middleware/errorHandler');
@@ -68,6 +69,7 @@ app.use((req, res, next) => {
   req.logger = logger.child({ requestId: req.requestId });
   next();
 });
+app.use(tracingMiddleware);
 app.use(metricsMiddleware);
 app.use(cookieParser());
 app.use((req, res, next) => {
