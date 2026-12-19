@@ -2,6 +2,7 @@ const router = require('express').Router();
 const { body, param, validationResult } = require('express-validator');
 const { getInfo, createTransaction, getTransaction, updateTransactionStatus } = require('../controllers/sep31Controller');
 const authMiddleware = require('../middleware/auth');
+const idempotency = require('../middleware/idempotency');
 
 /** Runs express-validator results and short-circuits with 400 on failure. */
 const validate = (req, res, next) => {
@@ -179,6 +180,7 @@ router.post(
       .isObject().withMessage('fields must be an object'),
   ],
   validate,
+  idempotency,
   createTransaction
 );
 
