@@ -1140,13 +1140,71 @@ async function bulkKycUpdate(req, res, next) {
  * grouped by country/route/day, backed by the audit_logs entries the
  * geoRestriction middleware writes for every denied request.
  *
+ * #1681: each denial also records the resolved country and the IP source
+ * (i.e. which header/peer the client IP was resolved from, per
+ * utils/trustProxy.js). This endpoint surfaces those fields both in the
+ * aggregate breakdown and in the per-denial detail list so compliance can
+ * audit proxy configuration and spot spoofed X-Forwarded-For attempts.
+ *
  * Query params: from, to (ISO date strings; default last 30 days).
  */
 async function getGeoDenialsReport(req, res, next) {
   try {
     const { from, to } = req.query;
     const report = await audit.getGeoDenialReport({ from, to });
-    res.json(report);
+
+    // Enrich the report with resolved country + IP source per denial. The
+    // geoRestriction middleware stores these in the audit_logs `new_value`
+    // JSON payload (country, ip_source, resolved_ip).
+    const conditions = [`action = 'geo_denied'`];
+    const params = [];
+    if (from) {
+      params.push(from);
+      conditions.push(`created_at >= $${params.length}`);
+    }
+    if (to) {
+      params.push(to);
+      conditions.push(`created_at <= $${params.length}`);
+    }
+
+    const { rows: denialRows } = await db.query(
+      `SELECT id, created_at, ip_address, resource_type, resource_id, new_value
+       FROM audit_logs
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY created_at DESC
+       LIMIT 500`,
+      params
+    );
+
+    const denials = denialRows.map((row) => {
+      const payload = row.new_value || {};
+      return {
+        id: row.id,
+        created_at: row.created_at,
+        ip_address: row.ip_address,
+        route: payload.route || row.resource_id || null,
+        country: payload.country || payload.resolved_country || null,
+        ip_source: payload.ip_source || payload.ipSource || null,
+        resolved_ip: payload.resolved_ip || payload.resolvedIp || row.ip_address || null,
+      };
+    });
+
+    // Aggregate counts by resolved country and IP source for quick review.
+    const byCountry = {};
+    const byIpSource = {};
+    for (const d of denials) {
+      const countryKey = d.country || 'unknown';
+      byCountry[countryKey] = (byCountry[countryKey] || 0) + 1;
+      const sourceKey = d.ip_source || 'unknown';
+      byIpSource[sourceKey] = (byIpSource[sourceKey] || 0) + 1;
+    }
+
+    res.json({
+      ...report,
+      denials,
+      by_country: byCountry,
+      by_ip_source: byIpSource,
+    });
   } catch (err) {
     next(err);
   }
