@@ -43,9 +43,58 @@ END $$;
   }, { ifNotExists: true });
   pgm.createIndex('support_messages', ['ticket_id', 'created_at'], { ifNotExists: true });
   pgm.createIndex('support_tickets', ['status', 'created_at'], { ifNotExists: true });
+
+  // #1679: message bodies are plain text, capped at 5,000 characters.
+  // Strip any HTML tags/entities from existing rows, then enforce the cap.
+  pgm.sql(`
+    UPDATE support_messages
+       SET body = left(
+             btrim(
+               regexp_replace(
+                 regexp_replace(body, '<[^>]*>', '', 'g'),
+                 '&(nbsp|amp|lt|gt|quot|#39);', ' ', 'g'
+               )
+             ),
+             5000
+           )
+     WHERE body ~ '<[^>]*>' OR length(body) > 5000;
+  `);
+  pgm.addConstraint('support_messages', 'support_messages_body_length_check', {
+    check: 'char_length(body) <= 5000',
+  });
+
+  // #1679: attachment metadata for safe serving (magic-byte type, size, scan state).
+  pgm.addColumns('support_attachments', {
+    mime_type: { type: 'varchar(100)' },
+    size_bytes: { type: 'bigint' },
+    scan_status: { type: 'varchar(20)', notNull: true, default: 'pending' },
+    scanned_at: { type: 'timestamptz' },
+  }, { ifNotExists: true });
+  pgm.sql(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'support_attachments_scan_status_check'
+      ) THEN
+        ALTER TABLE support_attachments
+          ADD CONSTRAINT support_attachments_scan_status_check
+          CHECK (scan_status IN ('pending', 'clean', 'infected', 'failed'));
+      END IF;
+    END $$;
+  `);
 };
 
 exports.down = (pgm) => {
+  pgm.sql(`
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'support_attachments_scan_status_check') THEN
+        ALTER TABLE support_attachments DROP CONSTRAINT support_attachments_scan_status_check;
+      END IF;
+    END $$;
+  `);
+  pgm.dropColumns('support_attachments', ['mime_type', 'size_bytes', 'scan_status', 'scanned_at'], { ifExists: true });
+  pgm.dropConstraint('support_messages', 'support_messages_body_length_check', { ifExists: true });
   pgm.dropIndex('support_tickets', ['status', 'created_at'], { ifExists: true });
   pgm.dropTable('support_messages', { ifExists: true });
   pgm.dropColumns('support_tickets', ['assigned_to', 'updated_at', 'resolved_at', 'closed_at'], { ifExists: true });

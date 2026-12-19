@@ -31,7 +31,7 @@ async function log(userId, action, ipAddress, userAgent, metadata = null) {
  */
 async function auditLog(ctx, action, resource = {}) {
   try {
-    const userId = ctx.user?.userId || ctx.user?.id || null;
+    const userId = ctx.user?.userId || ctx.user?.id || resource.userId || null;
     const role = ctx.user?.role || null;
     const ip = anonymizeIp(ctx.ip || ctx.connection?.remoteAddress || null);
     const userAgent = ctx.headers?.['user-agent'] || null;
@@ -109,4 +109,21 @@ async function getGeoDenialReport({ from, to } = {}) {
   };
 }
 
-module.exports = { log, auditLog, getGeoDenialReport };
+/**
+ * Log a password-reset event with IP and user agent. Works for both
+ * authenticated and unauthenticated requests (e.g. forgot-password, where
+ * `ctx.user` is absent) by accepting an explicit userId.
+ *
+ * @param {object} ctx            - Express request (or object with ip, headers)
+ * @param {string} action         - e.g. 'password_reset_requested' | 'password_reset_completed'
+ * @param {object} [resource]     - { userId, email, ... } extra context
+ */
+async function logPasswordResetEvent(ctx, action, resource = {}) {
+  return auditLog(ctx, action, {
+    ...resource,
+    type: resource.type || 'password_reset',
+    id: resource.id != null ? resource.id : resource.userId,
+  });
+}
+
+module.exports = { log, auditLog, logPasswordResetEvent, getGeoDenialReport };

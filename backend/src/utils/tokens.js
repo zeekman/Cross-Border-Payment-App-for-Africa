@@ -107,6 +107,38 @@ function isAccessTokenPayload(payload) {
   return Boolean(payload && payload.userId && !payload.purpose && !payload.type);
 }
 
+/**
+ * Password reset tokens (issue #1677).
+ *
+ * The raw token is emailed to the user and never persisted; only its SHA-256
+ * hash is stored in the database. Tokens are single-use (the stored hash is
+ * cleared/consumed on use) and short-lived (<= 30 minutes).
+ */
+const RESET_TOKEN_TTL_MINUTES = Math.min(
+  30,
+  Math.max(1, parseInt(process.env.RESET_TOKEN_TTL_MINUTES || '30', 10) || 30)
+);
+const RESET_TOKEN_TTL_MS = RESET_TOKEN_TTL_MINUTES * 60 * 1000;
+
+/** SHA-256 hash of a password reset token (hex). */
+function hashResetToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+/**
+ * Generate a new password reset token.
+ * Returns the raw token (to be emailed) and its SHA-256 hash (to be stored).
+ */
+function generateResetToken() {
+  const raw = crypto.randomBytes(32).toString('hex');
+  return { raw, hash: hashResetToken(raw) };
+}
+
+/** Expiry timestamp for a freshly issued reset token. */
+function resetTokenExpiresAt() {
+  return new Date(Date.now() + RESET_TOKEN_TTL_MS);
+}
+
 module.exports = {
   COOKIE_NAME,
   COOKIE_OPTIONS,
@@ -120,6 +152,11 @@ module.exports = {
   signPhoneVerificationToken,
   verifyPhoneVerificationToken,
   isAccessTokenPayload,
+  hashResetToken,
+  generateResetToken,
+  resetTokenExpiresAt,
+  RESET_TOKEN_TTL_MINUTES,
+  RESET_TOKEN_TTL_MS,
   PHONE_VERIFICATION_PURPOSE,
   PHONE_VERIFICATION_TOKEN_TTL_SECONDS,
   ACCESS_TOKEN_TTL,
