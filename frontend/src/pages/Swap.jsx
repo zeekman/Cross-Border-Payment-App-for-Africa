@@ -209,17 +209,17 @@ export default function Swap() {
     setSubmitting(true);
     setResult(null);
     try {
-      const res = await postWithIdempotency('/dex/swap', {
+      const body = {
         sell_asset: sellAsset,
         sell_amount: sellAmount.trim(),
         buy_asset: buyAsset,
         // Backend honours slippage_pct; min_received kept for BE-139 forward-compat.
         slippage_pct: slippage,
-        min_received: minReceived || undefined,
-      }, idemRef.current.get(), { headers: { 'X-Step-Up-Token': stepUpToken } });
+      };
+      if (minReceived) body.min_received = minReceived;
       const res = await postWithIdempotency('/dex/swap', body, idemRef.current.get(), {
-  headers: { 'X-Step-Up-Token': stepUpToken },
-});, idemRef.current.get());
+        headers: { 'X-Step-Up-Token': stepUpToken },
+      });
       idemRef.current.reset();
       setResult(res.data);
       setSellAmount('');
