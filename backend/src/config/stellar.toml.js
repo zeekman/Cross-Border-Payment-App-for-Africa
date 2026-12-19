@@ -5,11 +5,21 @@ module.exports = function generateStellarToml() {
     : 'Public Global Stellar Network ; September 2015';
   const domain = process.env.FEDERATION_DOMAIN || 'afripay.com';
   const horizonUrl = process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org';
+  const webAuthDomain = process.env.SEP10_WEB_AUTH_DOMAIN || process.env.SEP10_HOME_DOMAIN || 'afripay.app';
+  const webAuthEndpoint = process.env.SEP10_WEB_AUTH_ENDPOINT || `https://${webAuthDomain}/api/sep10/challenge`;
+  let signingKey = process.env.SEP10_SIGNING_KEY || '';
+  if (!signingKey && process.env.SEP10_SIGNING_SECRET) {
+    try {
+      signingKey = require('@stellar/stellar-sdk').Keypair.fromSecret(process.env.SEP10_SIGNING_SECRET).publicKey();
+    } catch { signingKey = ''; }
+  }
 
   return `# AfriPay Stellar Configuration
 FEDERATION_SERVER = "https://${domain}/api/payments/resolve-federation?q={q}&type={type}"
 HORIZON_SERVER = "${horizonUrl}"
 NETWORK_PASSPHRASE = "${networkPassphrase}"
+WEB_AUTH_ENDPOINT = "${webAuthEndpoint}"
+SIGNING_KEY = "${signingKey}"
 
 [[CURRENCIES]]
 code = "XLM"
