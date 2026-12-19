@@ -4,9 +4,12 @@ module.exports = {
   root: true,
   env: { browser: true, es2021: true, jest: true, node: true },
   parserOptions: { ecmaVersion: 'latest', sourceType: 'module', ecmaFeatures: { jsx: true } },
-  plugins: ['react', 'react-hooks', 'i18next'],
+  plugins: ['react', 'react-hooks', 'i18next', 'import'],
   settings: { react: { version: 'detect' } },
   rules: {
+    // Parse errors must fail the build/CI gate.
+    'no-unexpected-multiline': 'error',
+    'no-unreachable-loop': 'error',
     'no-restricted-syntax': [
       'error',
       {
@@ -17,6 +20,9 @@ module.exports = {
     'no-undef': 'error',
     'no-unreachable': 'error',
     'no-dupe-keys': 'error',
+    'no-redeclare': 'error',
+    'import/first': 'error',
+    'react/jsx-no-duplicate-props': 'error',
     'react/jsx-no-undef': 'error',
     'react/jsx-uses-react': 'error',
     'react/jsx-uses-vars': 'error',
