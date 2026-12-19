@@ -12,7 +12,7 @@ const MAX_TRANSACTION_AMOUNT = parseFloat(process.env.MAX_TRANSACTION_AMOUNT || 
  */
 const MAX_BATCH_SIZE = 20;
 
-const validators = [
+const sharedValidators = [
   body("asset").optional().isIn(["XLM", "USDC", "NGN", "GHS", "KES"]),
   body("memo").optional().trim(),
   body("memo_type")
@@ -84,5 +84,15 @@ const validators = [
   }),
 ];
 
+const validators = [...sharedValidators];
+
+/**
+ * Validator for the dry-run preview endpoint. Shares the exact same body
+ * validation and row limits (MAX_BATCH_SIZE) as the batch send endpoint so
+ * preview and submission cannot drift apart.
+ */
+const previewValidators = [...sharedValidators];
+
 module.exports = validators;
+module.exports.previewValidators = previewValidators;
 module.exports.MAX_BATCH_SIZE = MAX_BATCH_SIZE;

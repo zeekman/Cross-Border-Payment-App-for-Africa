@@ -45,6 +45,7 @@ const ledgerRoutes = require('./routes/ledger');
 const contactsRoutes = require('./routes/contacts');
 const ipAllowlist = require('./middleware/ipAllowlist');
 const geoRestriction = require('./middleware/geoRestriction');
+const deprecate = require('./middleware/deprecate');
 
 const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
@@ -121,54 +122,53 @@ app.use('/uploads/avatars', express.static(path.join(__dirname, '../uploads/avat
   },
 }));
 
-// Granular per-endpoint rate limiting (Redis-backed when REDIS_URL is set).
-// Auth limiters are mounted per route in routes/auth.js (BE-194).
-app.use('/api/auth', authRoutes);
+// Versioned API router tree (#1676). Every business route is mounted under
+// `/api/v1`; the unversioned `/api` prefix stays as a deprecated alias that
+// emits `Deprecation`/`Sunset`/`Link` headers. SEP and `.well-known` routes
+// are mounted separately below at their spec-required paths.
+const apiRouter = express.Router();
+
 // Authenticated wallet/payment data must never be cached (FE-162)
-app.use(['/api/wallet', '/api/payments'], (req, res, next) => {
+apiRouter.use(['/wallet', '/payments'], (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
 // Deprecated alias for /api/contacts (BE-188) — same router and middleware stack.
-// It lives under /api/wallet, so it gets the same geo-restriction (BE-192).
+// It lives under /wallet, so it gets the same geo-restriction (BE-192).
 const CONTACTS_SUNSET = 'Wed, 31 Mar 2027 00:00:00 GMT';
-app.use('/api/wallet/contacts', geoRestriction, (req, res, next) => {
-  res.set('Deprecation', 'true');
-  res.set('Sunset', CONTACTS_SUNSET);
-  res.set('Link', '</api/contacts>; rel="successor-version"');
-  next();
-}, contactsRoutes);
+apiRouter.use('/wallet/contacts', geoRestriction, deprecate({
+  sunset: CONTACTS_SUNSET,
+  successor: '/api/contacts',
+}), contactsRoutes);
 // Single geo-gated mount: an earlier ungated mount of the same router ran
 // first and silently bypassed the OFAC geo-restriction for wallet routes.
 // BE-192: mount the wallet router exactly once. An earlier unguarded mount
 // above this line handled every request and bypassed geoRestriction.
-app.use('/api/wallet', geoRestriction, walletRoutes);
-app.use('/api/payments', geoRestriction, paymentRoutes);
-app.use('/api/payment-requests', geoRestriction, paymentRequestRoutes);
-app.use('/api/scheduled-payments', geoRestriction, scheduledPaymentRoutes);
-app.use('/api/savings', geoRestriction, savingsRoutes);
-app.use('/api/anchor', geoRestriction, anchorRoutes);
-app.use('/api/analytics', analyticsRoutes);
-app.use('/api/dex', geoRestriction, dexRoutes);
-app.use('/api/support', supportRoutes);
-app.use('/api/escrow', geoRestriction, agentEscrowRoutes);
-app.use('/api/referrals', referralRoutes);
-app.use('/api/loyalty', loyaltyRoutes);
-app.use('/api/disputes', disputeRoutes);
-app.use('/api/kyc', kycRoutes);
-app.use('/api/admin', ipAllowlist, adminRoutes);
-app.use('/api/prices', pricesRoutes);
-app.use('/api/channels', geoRestriction, channelsRoutes);
-app.use('/api/contracts', contractsRoutes);
-app.use('/api/ledger', ledgerRoutes);
-app.use('/api/contacts', contactsRoutes);
-app.use('/api/webhooks', webhookRoutes);
-app.use('/api/tools', toolsRoutes);
-app.use('/api/assets', assetsRoutes);
-app.use('/api/notifications', notificationRoutes);
-app.use('/.well-known/stellar', sep10Routes);
-app.use('/api/sep10', sep10Routes);
-app.use('/api/sep31', geoRestriction, sep31Routes);
+apiRouter.use('/wallet', geoRestriction, walletRoutes);
+apiRouter.use('/auth', authRoutes);
+apiRouter.use('/payments', geoRestriction, paymentRoutes);
+apiRouter.use('/payment-requests', geoRestriction, paymentRequestRoutes);
+apiRouter.use('/scheduled-payments', geoRestriction, scheduledPaymentRoutes);
+apiRouter.use('/savings', geoRestriction, savingsRoutes);
+apiRouter.use('/anchor', geoRestriction, anchorRoutes);
+apiRouter.use('/analytics', analyticsRoutes);
+apiRouter.use('/dex', geoRestriction, dexRoutes);
+apiRouter.use('/support', supportRoutes);
+apiRouter.use('/escrow', geoRestriction, agentEscrowRoutes);
+apiRouter.use('/referrals', referralRoutes);
+apiRouter.use('/loyalty', loyaltyRoutes);
+apiRouter.use('/disputes', disputeRoutes);
+apiRouter.use('/kyc', kycRoutes);
+apiRouter.use('/admin', ipAllowlist, adminRoutes);
+apiRouter.use('/prices', pricesRoutes);
+apiRouter.use('/channels', geoRestriction, channelsRoutes);
+apiRouter.use('/contracts', contractsRoutes);
+apiRouter.use('/ledger', ledgerRoutes);
+apiRouter.use('/contacts', contactsRoutes);
+apiRouter.use('/webhooks', webhookRoutes);
+apiRouter.use('/tools', toolsRoutes);
+apiRouter.use('/assets', assetsRoutes);
+apiRouter.use('/notifications', notificationRoutes);
 // BE-031: /api/dev is reserved exclusively for the env-gated developer router
 // below. A "legacy alias" that also mounted toolsRoutes at /api/dev used to
 // live here (removed) — its naming collision with this router was flagged as
@@ -178,8 +178,20 @@ app.use('/api/sep31', geoRestriction, sep31Routes);
 // here (NODE_ENV !== 'production') and again inside routes/dev.js itself
 // (NODE_ENV !== 'development'), so it is a 404 in any non-development env.
 if (process.env.NODE_ENV !== 'production') {
-  app.use('/api/dev', devRoutes);
+  apiRouter.use('/dev', devRoutes);
 }
+
+// Documented default sunset for the unversioned /api alias (see
+// docs/api-versioning.md). Overridable via API_V1_SUNSET.
+const API_V1_SUNSET = process.env.API_V1_SUNSET || 'Wed, 31 Mar 2027 00:00:00 GMT';
+
+app.use('/api/v1', apiRouter);
+app.use('/api', deprecate({ sunset: API_V1_SUNSET, successor: '/api/v1' }), apiRouter);
+
+// SEP endpoints keep their spec-required paths outside the versioned prefix.
+app.use('/.well-known/stellar', sep10Routes);
+app.use('/api/sep10', sep10Routes);
+app.use('/api/sep31', geoRestriction, sep31Routes);
 app.use('/', stellarTomlRoutes);
 
 // Swagger API Documentation
@@ -197,8 +209,12 @@ const swaggerOptions = {
     },
     servers: [
       {
-        url: `${process.env.NODE_ENV === 'production' ? 'https' : 'http'}://${process.env.HOST || 'localhost:5000'}`,
-        description: 'Development/Production server'
+        url: `${process.env.NODE_ENV === 'production' ? 'https' : 'http'}://${process.env.HOST || 'localhost:5000'}/api/v1`,
+        description: 'Versioned API (v1) — primary server'
+      },
+      {
+        url: `${process.env.NODE_ENV === 'production' ? 'https' : 'http'}://${process.env.HOST || 'localhost:5000'}/api`,
+        description: 'Deprecated unversioned alias — see docs/api-versioning.md'
       }
     ],
     components: {
@@ -337,9 +353,11 @@ app.get('/health/deep', deepHealthLimiter, async (req, res) => {
  *       200:
  *         description: Ledger listener health snapshot
  */
-app.get('/api/health/ledger-listener', (req, res) => {
+const ledgerListenerHandler = (req, res) => {
   res.json(getLedgerHealth());
-});
+};
+app.get('/api/v1/health/ledger-listener', ledgerListenerHandler);
+app.get('/api/health/ledger-listener', deprecate({ sunset: API_V1_SUNSET, successor: '/api/v1/health/ledger-listener' }), ledgerListenerHandler);
 
 app.get('/metrics', async (req, res) => {
   const token = process.env.METRICS_TOKEN;
