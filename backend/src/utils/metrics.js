@@ -273,7 +273,29 @@ const redisUp = new client.Gauge({
   registers: [registry],
 });
 
+// PostgreSQL pool gauges (updated by db.js on every pool event).
+const dbPoolTotal = new client.Gauge({
+  name: 'db_pool_total',
+  help: 'Total number of clients in the PostgreSQL pool (active + idle)',
+  registers: [registry],
+});
+
+const dbPoolIdle = new client.Gauge({
+  name: 'db_pool_idle',
+  help: 'Number of idle clients in the PostgreSQL pool',
+  registers: [registry],
+});
+
+const dbPoolWaiting = new client.Gauge({
+  name: 'db_pool_waiting',
+  help: 'Number of queued requests waiting for a PostgreSQL pool client',
+  registers: [registry],
+});
+
 module.exports = {
+  dbPoolTotal,
+  dbPoolIdle,
+  dbPoolWaiting,
   priceOracleFetchTotal,
   registry,
   redisUp,
