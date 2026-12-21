@@ -7,6 +7,37 @@ on:
     branches: [ main ]
 
 jobs:
+  # Fast gate (no dependencies, ~1 min). Every other backend job depends on it,
+  # so a file that does not parse, a leftover conflict marker, or a duplicate
+  # declaration fails the PR before any install, lint or test time is spent.
+  backend-syntax:
+    name: Backend syntax & conflict markers (required)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Node 22.x
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22.x
+
+    - name: Fail on merge conflict markers (required)
+      run: |
+        set +e
+        git grep -nE '^(<<<<<<<|=======|>>>>>>>)( |$)'
+        rc=$?
+        set -e
+        if [ "$rc" -eq 0 ]; then
+          echo "::error::Merge conflict markers found in the files listed above" >&2
+          exit 1
+        elif [ "$rc" -gt 1 ]; then
+          exit "$rc"
+        fi
+
+    - name: node --check all backend and migration sources (required)
+      run: |
+        git ls-files 'backend/**/*.js' 'database/migrations/*.js' | xargs -r -n1 node --check
+
   contracts-integration:
     name: Contracts integration tests
     runs-on: ubuntu-latest
@@ -20,7 +51,8 @@ jobs:
   test:
     name: Test Node ${{ matrix.node-version }}
     runs-on: ubuntu-latest
-    
+    needs: backend-syntax
+
     strategy:
       matrix:
         node-version: [22.x, 24.x]
@@ -85,10 +117,20 @@ jobs:
         cd backend
         node scripts/check-syntax.js
 
-    - name: Lint (backend)
+    # Blocking subset: duplicate declarations and unreachable code (the BE-191 /
+    # Issues 36-44 failure class). Uses its own config so pre-existing airbnb debt
+    # cannot turn this step red.
+    - name: Lint correctness (backend, required)
       if: matrix.component == 'backend'
-      # continue-on-error: repo has pre-existing lint debt (~2.5k violations);
-      # this makes new violations visible without blocking merges until that's paid down
+      run: |
+        cd backend
+        npx eslint --no-eslintrc -c .eslintrc.blocking.js . --ext .js
+
+    - name: Lint style (backend)
+      if: matrix.component == 'backend'
+      # continue-on-error (documented exception): repo has pre-existing lint debt
+      # (~2.5k violations) outside the blocking rules above; this surfaces new
+      # style violations without blocking merges until that debt is paid down
       continue-on-error: true
       run: |
         cd backend
@@ -291,6 +333,7 @@ jobs:
     # Run on every PR to main and on pushes to main so the required check is
     # always reported (a skipped required check blocks merges indefinitely).
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.base_ref == 'main')
+    needs: backend-syntax
     timeout-minutes: 30
 
     services:
