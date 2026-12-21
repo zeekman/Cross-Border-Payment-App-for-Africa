@@ -99,6 +99,14 @@ const ledgerListenerLastEventTimestampSeconds = new client.Gauge({
   registers: [registry],
 });
 
+// Contract event indexer lag (#1645): ledgers between the RPC head and the indexer cursor.
+const contractIndexerLagLedgers = new client.Gauge({
+  name: 'contract_indexer_lag_ledgers',
+  help: 'Ledgers between the Soroban RPC latest ledger and the contract event indexer cursor',
+  labelNames: ['contract'],
+  registers: [registry],
+});
+
 // Durable webhook delivery queue (BE-217), same pattern as the email queue gauge.
 const webhookQueueDepth = new client.Gauge({
   name: 'afripay_webhook_queue_depth',
@@ -289,6 +297,7 @@ module.exports = {
   emailQueueDepth,
   ledgerListenerLagLedgers,
   ledgerListenerLastEventTimestampSeconds,
+  contractIndexerLagLedgers,
   webhookQueueDepth,
   webhookDeliveriesTotal,
   webhookEndpointsDisabledTotal,
