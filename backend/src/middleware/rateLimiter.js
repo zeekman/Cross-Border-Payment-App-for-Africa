@@ -76,6 +76,7 @@ function getRateLimiterStatus() {
     'email-send-addr': degradedState.has('email-send-addr') ? 'memory-fallback' : 'redis',
     'token-verify': degradedState.has('token-verify') ? 'memory-fallback' : 'redis',
     'second-factor': degradedState.has('second-factor') ? 'memory-fallback' : 'redis',
+    'second-factor-ip': degradedState.has('second-factor-ip') ? 'memory-fallback' : 'redis',
     'phone-otp-verify': degradedState.has('phone-otp-verify') ? 'memory-fallback' : 'redis',
     'sms-send': degradedState.has('sms-send') ? 'memory-fallback' : 'redis',
     'auth-action': degradedState.has('auth-action') ? 'memory-fallback' : 'redis',
@@ -297,7 +298,6 @@ const dsarLimiter = rateLimit({
 // added without an explicit limiter. Per-user limiters must be mounted after
 // authMiddleware so req.user is populated; unauthenticated callers fall back
 // to the trusted IP.
-const WINDOW_5MIN = 5 * 60 * 1000;
 const WINDOW_1HOUR = 60 * 60 * 1000;
 
 function buildLimiter({ windowMs, max, prefix, keyGenerator, error, limitedResponse }) {
@@ -341,14 +341,27 @@ const tokenVerifyLimiter = buildLimiter({
   error: 'Too many verification attempts. Please try again later.',
 });
 
-// Second-factor checks (PIN, TOTP, phone OTP, WebAuthn): 10/5min per user.
-const secondFactorLimiter = buildLimiter({
-  windowMs: WINDOW_5MIN,
-  max: 10,
-  prefix: 'second-factor',
-  keyGenerator: makeKeyByUser,
-  error: 'Too many verification attempts. Please try again later.',
-});
+// Second-factor checks (PIN, TOTP, phone OTP, WebAuthn): 10/15min per user AND
+// 10/15min per IP. The per-user cap stops brute-forcing one account; the per-IP
+// cap stops one client spraying many accounts. Both must pass, so rotating IPs
+// cannot reset the per-user counter. Mount as a route middleware array; the
+// per-user limiter needs authMiddleware to have populated req.user first.
+const secondFactorLimiter = [
+  buildLimiter({
+    windowMs: WINDOW_15MIN,
+    max: 10,
+    prefix: 'second-factor',
+    keyGenerator: makeKeyByUser,
+    error: 'Too many verification attempts. Please try again later.',
+  }),
+  buildLimiter({
+    windowMs: WINDOW_15MIN,
+    max: 10,
+    prefix: 'second-factor-ip',
+    keyGenerator: makeKeyByIp,
+    error: 'Too many verification attempts. Please try again later.',
+  }),
+];
 
 // Phone OTP verification: additionally 10/hour per user (BE-193).
 const phoneOtpVerifyLimiter = buildLimiter({
