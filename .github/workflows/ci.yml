@@ -54,7 +54,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-    
+      with:
+        # Full history so check-migration-prefixes.js can diff against the PR base branch.
+        fetch-depth: 0
+
     - name: Setup Node ${{ matrix.node-version }}
       uses: actions/setup-node@v4
       with:

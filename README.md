@@ -236,10 +236,7 @@ npm run migrate:rollback
 
 ### Adding a new migration
 
-Create a new file in `database/migrations/` following the naming convention:
-```
-002_your_migration_name.js
-```
+Generate the file with `cd backend && npx node-pg-migrate create <name> -m ../database/migrations --migration-filename-format utc`. The result is named `<YYYYMMDDHHMMSS>_<name>.js`. Naming rules and the CI checks are in [database/MIGRATIONS.md](database/MIGRATIONS.md).
 
 Each file must export an `up` and a `down` function:
 ```js
