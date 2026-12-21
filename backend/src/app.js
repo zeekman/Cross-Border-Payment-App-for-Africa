@@ -46,9 +46,7 @@ const contactsRoutes = require('./routes/contacts');
 const ipAllowlist = require('./middleware/ipAllowlist');
 const geoRestriction = require('./middleware/geoRestriction');
 
-const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
-const paymentSendValidators = require('./validators/paymentSendValidators');
 
 const logger = require('./utils/logger');
 const { resolveTrustProxy } = require('./utils/trustProxy');
@@ -182,64 +180,8 @@ if (process.env.NODE_ENV !== 'production') {
 }
 app.use('/', stellarTomlRoutes);
 
-// Swagger API Documentation
-const swaggerOptions = {
-  definition: {
-    openapi: '3.1.0',
-    info: {
-      title: 'AfriPay API',
-      version: '1.0.0',
-      description: 'Cross-Border Payment App API on Stellar Network. Authenticated with JWT Bearer tokens.',
-      contact: {
-        name: 'AfriPay API Support',
-        email: 'support@afripay.app'
-      }
-    },
-    servers: [
-      {
-        url: `${process.env.NODE_ENV === 'production' ? 'https' : 'http'}://${process.env.HOST || 'localhost:5000'}`,
-        description: 'Development/Production server'
-      }
-    ],
-    components: {
-      securitySchemes: {
-        bearerAuth: {
-          type: 'http',
-          scheme: 'bearer',
-          bearerFormat: 'JWT'
-        }
-      },
-      schemas: {
-        Error: {
-          type: 'object',
-          properties: {
-            error: {
-              type: 'string'
-            },
-            errors: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  msg: { type: 'string' },
-                  param: { type: 'string' }
-                }
-              }
-            }
-          }
-        },
-        // Derived directly from the express-validator field spec in
-        // validators/paymentSendValidators.js so the docs cannot drift from
-        // what the runtime validators actually accept.
-        PaymentSendRequest: paymentSendValidators.openApiSchema
-      }
-    }
-  },
-  apis: [path.join(__dirname, 'routes/*.js'), path.join(__dirname, 'app.js')]
-  apis: ['./src/routes/*.js']
-};
-
-const specs = swaggerJsdoc(swaggerOptions);
+// Swagger API Documentation (spec built in utils/openApiSpec.js)
+const specs = require('./utils/openApiSpec');
 
 app.use('/api/docs', (req, res, next) => {
   res.removeHeader('Content-Security-Policy');
@@ -253,7 +195,6 @@ app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(specs));
  *   get:
  *     summary: Public liveness probe
  *     description: Returns the overall status and pool utilization. Use /health/deep for full diagnostics.
- *     description: Returns the overall status and pool utilization. Use /api/admin/health for full diagnostics.
  *     tags: [Health]
  *     responses:
  *       200:
