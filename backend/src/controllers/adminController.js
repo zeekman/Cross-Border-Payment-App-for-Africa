@@ -14,7 +14,7 @@ const transactionMonitoring = require('../services/transactionMonitoring');
 let stellarStatsCache = null;
 let stellarStatsCacheTime = 0;
 const CACHE_DURATION = 10000; // 10 seconds
-const { clawbackAsset } = require('../services/stellar');
+const { createProposal } = require('./multisigApprovalController');
 
 async function getStats(req, res, next) {
   try {
@@ -161,40 +161,24 @@ async function getStellarNetworkStats(req, res, next) {
 /**
  * POST /api/admin/clawback
  * Admin-only: clawback an asset from a user's account for regulatory compliance.
- * Requires ISSUER_PUBLIC_KEY and ISSUER_ENCRYPTED_SECRET_KEY env vars.
- * All clawback operations are logged in the audit log.
+ * Clawbacks are always high-value: they open a multisig-approval proposal (202) and
+ * run only after quorum via POST /api/admin/approvals/:id/execute (issue #1642).
  */
 async function clawback(req, res, next) {
   try {
     const { from, asset, amount, reason } = req.body;
 
-    const issuerPublicKey = process.env.ISSUER_PUBLIC_KEY;
-    const encryptedIssuerSecretKey = process.env.ISSUER_ENCRYPTED_SECRET_KEY;
-
-    if (!issuerPublicKey || !encryptedIssuerSecretKey) {
-      return res.status(500).json({ error: 'Issuer credentials not configured' });
-    }
-
-    const { transactionHash, ledger } = await clawbackAsset({
-      issuerPublicKey,
-      encryptedIssuerSecretKey,
-      fromPublicKey: from,
-      asset,
+    const proposal = await createProposal(req, {
+      operation: 'clawback',
+      payload: { from, asset, amount, reason: reason || null },
       amount,
+      description: `clawback ${asset} ${amount} from ${from}`.slice(0, 200),
+      recipient: from,
     });
 
-    await audit.log(req.user.userId, 'admin_clawback', req.ip, req.headers['user-agent'], {
-      from,
-      asset,
-      amount,
-      reason: reason || null,
-      transaction_hash: transactionHash,
-    });
-
-    res.json({
-      message: 'Clawback executed successfully',
-      transaction_hash: transactionHash,
-      ledger,
+    res.status(202).json({
+      message: 'Clawback proposed; awaiting multisig approval',
+      ...proposal,
     });
   } catch (err) {
     next(err);
