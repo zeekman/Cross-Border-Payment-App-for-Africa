@@ -216,12 +216,28 @@ See [deploy.sh](./deploy.sh) for detailed deployment instructions and network co
 - Rust 1.70+
 - Soroban CLI
 - wasm32 target: `rustup target add wasm32-unknown-unknown`
+- rustfmt and clippy: `rustup component add rustfmt clippy`
 
 ### Testing
 ```bash
 cd <contract-dir>
 cargo test
 ```
+
+### Formatting and linting
+
+CI enforces both of these across the `contracts/` workspace (formatting style is set in
+`rustfmt.toml`). Run them from the `contracts/` directory before pushing:
+
+```bash
+cd contracts
+cargo fmt --all            # apply formatting
+cargo fmt --all -- --check # verify formatting (what CI runs)
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+```
+
+`integration-tests/` is not a workspace member, so run its lints separately:
+`cd integration-tests && cargo clippy --all-targets -- -D warnings`.
 
 ### Building for Production
 ```bash
