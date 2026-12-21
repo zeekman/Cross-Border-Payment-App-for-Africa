@@ -1843,7 +1843,6 @@ export default function SendMoney() {
                   setSaveContactLoading(true);
                   try {
                     await api.post('/contacts', { name: saveContactName.trim(), wallet_address: showSaveContactPrompt });
-                    await api.post('/wallet/contacts', { name: saveContactName.trim(), wallet_address: showSaveContactPrompt });
                     toast.success('Contact saved!');
                   } catch {
                     toast.error('Could not save contact');
