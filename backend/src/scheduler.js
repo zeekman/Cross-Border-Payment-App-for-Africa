@@ -36,6 +36,7 @@ const FEE_CONFIG_ACTIVATE_CRON  = process.env.CRON_FEE_CONFIG_ACTIVATE  || '* * 
 const NOTIFICATION_CLEANUP_CRON = process.env.CRON_NOTIFICATION_CLEANUP || '0 2 * * *';
 const FEE_CONFIG_REMINDER_CRON  = process.env.CRON_FEE_CONFIG_REMINDER  || '0 * * * *';
 const TX_CONFIRMATION_CRON      = process.env.CRON_TX_CONFIRMATION_RECONCILIATION || '* * * * *';
+const SAVINGS_RECONCILIATION_CRON = process.env.CRON_SAVINGS_RECONCILIATION || '0 */6 * * *';
 
 // BE-221: when Redis is unavailable, jobs only run unlocked if explicitly allowed.
 // Defaults to true outside production (single-instance dev), false in production.
@@ -193,6 +194,11 @@ function startScheduler() {
   register('pushRetryQueue', PUSH_RETRY_CRON, () => processRetryQueue(db), { lockTtlMs: 55 * 1000 });
   register('kycExpiryJob', KYC_EXPIRY_CRON, checkKycDocumentExpiry);
   register('loyaltyMintJob', LOYALTY_MINT_CRON, processLoyaltyMintQueue, { lockTtlMs: 55 * 1000 });
+
+  if (process.env.SAVINGS_VAULT_CONTRACT_ID) {
+    const { reconcileSavingsVaults } = require('./jobs/savingsReconciliationJob');
+    register('savingsReconciliationJob', SAVINGS_RECONCILIATION_CRON, reconcileSavingsVaults, { lockTtlMs: 55 * 60 * 1000 });
+  }
 
   const { refreshDailyAggregates } = require('./services/analyticsRefresh');
   register('analyticsMatViewRefresh', ANALYTICS_REFRESH_CRON, async () => {

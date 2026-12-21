@@ -127,6 +127,13 @@ const smsSendTotal = new client.Counter({
   registers: [registry],
 });
 
+const savingsReconciliationMismatchesTotal = new client.Counter({
+  name: 'afripay_savings_reconciliation_mismatches_total',
+  help: 'DB savings rows vs on-chain savings-vault mismatches found by the reconciliation job, by kind',
+  labelNames: ['kind'],
+  registers: [registry],
+});
+
 const amlScreeningsTotal = new client.Counter({
   name: 'afripay_aml_screenings_total',
   help: 'Total AML screening decisions, labelled by outcome (clear, flagged, error, not_screened)',
@@ -293,6 +300,7 @@ module.exports = {
   webhookDeliveriesTotal,
   webhookEndpointsDisabledTotal,
   amlScreeningsTotal,
+  savingsReconciliationMismatchesTotal,
   amlScreeningCoverageGauge,
   smsSendTotal,
   rateLimiterDegraded,

@@ -14,8 +14,9 @@ const validate = (req, res, next) => {
 
 router.use(auth);
 
-// BE-176: vaults are bookkeeping only (no on-chain deposit/withdraw yet), so the
-// feature is preview-only and disabled in production unless explicitly enabled.
+// BE-176: the feature is disabled in production unless explicitly enabled.
+// With SAVINGS_ONCHAIN_ENABLED=true, new deposits go to the savings-vault contract;
+// existing on-chain vaults are always settled on-chain (see savingsController).
 router.use((req, res, next) => {
   const flag = process.env.SAVINGS_ENABLED;
   const enabled = flag !== undefined ? flag === 'true' : process.env.NODE_ENV !== 'production';
@@ -30,6 +31,10 @@ router.use((req, res, next) => {
  * /api/savings:
  *   post:
  *     summary: Create a new savings vault
+ *     description: >
+ *       When SAVINGS_ONCHAIN_ENABLED=true the funds are deposited into the savings-vault
+ *       Soroban contract before the row is stored; contract_vault_id and tx_hash link the row
+ *       to the on-chain vault. Only the asset configured as SAVINGS_ONCHAIN_ASSET (USDC) is accepted.
  *     tags: [Savings]
  *     security:
  *       - bearerAuth: []
@@ -52,6 +57,14 @@ router.use((req, res, next) => {
  *     responses:
  *       201:
  *         description: Savings vault created
+ *       400:
+ *         description: Invalid input, unsupported asset, or a contract rejection (e.g. INVALID_AMOUNT, LOCK_PERIOD_OUT_OF_RANGE, VAULT_LIMIT_REACHED)
+ *       404:
+ *         description: Wallet not found
+ *       409:
+ *         description: Insufficient balance or vault limit reached
+ *       503:
+ *         description: Savings unavailable (FEATURE_DISABLED, DEPOSITS_DISABLED, CONTRACT_NOT_INITIALIZED)
  */
 router.post(
   '/',
@@ -100,6 +113,36 @@ router.get(
   getWithdrawQuote
 );
 
+/**
+ * @swagger
+ * /api/savings/{id}/withdraw:
+ *   post:
+ *     summary: Withdraw a savings vault
+ *     description: >
+ *       Withdraws the full vault. For on-chain vaults the savings-vault contract applies its
+ *       early-withdrawal penalty and the returned penalty is the contract's Withdrawal event value.
+ *     tags: [Savings]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Vault withdrawn (tx_hash present for on-chain vaults)
+ *       400:
+ *         description: Vault already withdrawn
+ *       404:
+ *         description: Vault not found
+ *       409:
+ *         description: Contract rejection (e.g. INSUFFICIENT_BALANCE, NO_BALANCE_TO_WITHDRAW)
+ *       503:
+ *         description: Contract paused or savings unavailable
+ */
 router.post(
   '/:id/withdraw',
   [

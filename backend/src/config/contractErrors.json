@@ -54,5 +54,22 @@
     "panics": {
       "insufficient points": { "http": 409, "code": "INSUFFICIENT_POINTS", "message": "Insufficient loyalty points" }
     }
+  },
+  "savingsVault": {
+    "codes": {
+      "1": { "http": 503, "code": "CONTRACT_NOT_INITIALIZED", "message": "Savings is temporarily unavailable" },
+      "3": { "http": 403, "code": "CONTRACT_UNAUTHORIZED", "message": "Not authorized for this savings operation" },
+      "4": { "http": 404, "code": "VAULT_NOT_FOUND", "message": "Savings vault not found" },
+      "5": { "http": 400, "code": "INVALID_AMOUNT", "message": "Amount must be greater than zero" },
+      "6": { "http": 400, "code": "AMOUNT_ABOVE_MAXIMUM", "message": "Amount exceeds the maximum deposit" },
+      "7": { "http": 400, "code": "UNLOCK_TIME_IN_PAST", "message": "Unlock time must be in the future" },
+      "8": { "http": 400, "code": "LOCK_PERIOD_OUT_OF_RANGE", "message": "Lock period is outside the allowed range" },
+      "9": { "http": 409, "code": "INSUFFICIENT_BALANCE", "message": "Insufficient vault balance for this withdrawal" },
+      "12": { "http": 503, "code": "DEPOSITS_DISABLED", "message": "New savings deposits are temporarily disabled" },
+      "20": { "http": 409, "code": "NO_BALANCE_TO_WITHDRAW", "message": "There is no balance to withdraw" }
+    },
+    "panics": {
+      "vault limit reached": { "http": 409, "code": "VAULT_LIMIT_REACHED", "message": "You have reached the maximum number of open savings vaults" }
+    }
   }
 }
