@@ -124,24 +124,6 @@ function recordPhoneOtpSend(userId, phone) {
   return db.query('INSERT INTO phone_otp_sends (user_id, phone) VALUES ($1, $2)', [userId, phone]);
 }
 
-const TRUSTLINE_RETRY_DELAYS_MS = [30_000, 120_000, 300_000]; // 30s, 2m, 5m
-
-function scheduleTrustlineRetry({ publicKey, encryptedSecretKey, userId }, attempt = 0) {
-  if (attempt >= TRUSTLINE_RETRY_DELAYS_MS.length) {
-    logger.warn('USDC trustline retry exhausted', { userId });
-    return;
-  }
-  setTimeout(async () => {
-    try {
-      await addTrustline({ publicKey, encryptedSecretKey, asset: 'USDC' });
-      logger.info('USDC trustline retry succeeded', { userId, attempt });
-    } catch (e) {
-      logger.warn('USDC trustline retry failed', { userId, attempt, error: e.message });
-      scheduleTrustlineRetry({ publicKey, encryptedSecretKey, userId }, attempt + 1);
-    }
-  }, TRUSTLINE_RETRY_DELAYS_MS[attempt]);
-}
-
 /** Strip HTML tags and limit length for safe storage */
 function sanitizeFullName(value) {
   if (typeof value !== 'string') return '';
