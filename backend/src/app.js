@@ -15,6 +15,7 @@ const rateLimit = require('express-rate-limit');
 const { getHealth: getLedgerHealth } = require('./services/ledgerListener');
 
 const authRoutes = require('./routes/auth');
+const accountRoutes = require('./routes/account');
 const walletRoutes = require('./routes/wallet');
 const paymentRoutes = require('./routes/payments');
 const paymentRequestRoutes = require('./routes/paymentRequests');
@@ -124,6 +125,8 @@ app.use('/uploads/avatars', express.static(path.join(__dirname, '../uploads/avat
 // Granular per-endpoint rate limiting (Redis-backed when REDIS_URL is set).
 // Auth limiters are mounted per route in routes/auth.js (BE-194).
 app.use('/api/auth', authRoutes);
+// Data-subject requests: data export and account deletion (BE-232)
+app.use('/api/account', accountRoutes);
 // Authenticated wallet/payment data must never be cached (FE-162)
 app.use(['/api/wallet', '/api/payments'], (req, res, next) => {
   res.set('Cache-Control', 'no-store');

@@ -35,7 +35,7 @@ const {
 const { scheduleTrustlineRetry } = require('../jobs/trustlineRetry');
 
 const { sendOTP } = require('../services/sms');
-const { recordSession, invalidateOtherSessions } = require('./sessionController');
+const { recordSession, invalidateOtherSessions, revokeAllUserSessions } = require('./sessionController');
 const { disconnectJti, disconnectUser } = require('../services/socketRegistry');
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours — email verification tokens
@@ -1754,12 +1754,216 @@ async function webauthnVerify(req, res, next) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Data-subject requests (BE-232): data export and account erasure.
+// ---------------------------------------------------------------------------
+
+const DSAR_RESPONSE_DAYS = 30; // statutory response deadline (NDPA / DPA 2019 / POPIA)
+// Columns holding credentials or key material are never exported. Deny by name
+// so a new secret column is excluded by default.
+const DSAR_SECRET_COLUMN = /password|secret|token|otp|pin_hash|totp|backup_codes|private|encrypted|cookie/i;
+
+function stripSecretColumns(row) {
+  return Object.fromEntries(Object.entries(row).filter(([key]) => !DSAR_SECRET_COLUMN.test(key)));
+}
+
+async function recordDsarRequest(userId, type) {
+  const now = new Date();
+  await db.query(
+    `INSERT INTO dsar_requests (user_id, type, status, due_at, completed_at)
+     VALUES ($1, $2, 'completed', $3, $4)`,
+    [userId, type, new Date(now.getTime() + DSAR_RESPONSE_DAYS * DAY_MS), now]
+  );
+}
+
+/**
+ * POST /api/account/export (step-up required)
+ * Returns every row linked to the caller: the users row, every table with a
+ * user_id column (enumerated from the schema, so new tables are included
+ * automatically), and transactions on the caller's wallets. Credential and
+ * key columns are stripped. Nothing is written to disk.
+ */
+async function exportMyData(req, res, next) {
+  try {
+    const userId = req.user.userId;
+
+    const { rows: userRows } = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
+    if (userRows.length === 0) return res.status(404).json({ error: 'Account not found' });
+
+    const { rows: userTables } = await db.query(
+      `SELECT c.table_name, c.udt_name
+       FROM information_schema.columns c
+       JOIN information_schema.tables t
+         ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+       WHERE c.table_schema = current_schema()
+         AND c.column_name = 'user_id'
+         AND c.table_name <> 'users'
+         AND t.table_type = 'BASE TABLE'
+       ORDER BY c.table_name`
+    );
+
+    const tables = {};
+    for (const { table_name: table, udt_name: type } of userTables) {
+      // user_id is uuid in the schema; text/varchar are covered for legacy columns.
+      if (!['uuid', 'text', 'varchar'].includes(type)) {
+        logger.warn('DSAR export skipped table with unexpected user_id type', { table, type });
+        continue;
+      }
+      const { rows } = await db.query(
+        `SELECT * FROM "${table}" WHERE "user_id" = $1::${type}`,
+        [userId]
+      );
+      tables[table] = rows.map(stripSecretColumns);
+    }
+
+    const walletKeys = (tables.wallets || []).map((w) => w.public_key);
+    const { rows: transactions } = await db.query(
+      `SELECT * FROM transactions
+       WHERE sender_wallet = ANY($1::text[]) OR recipient_wallet = ANY($1::text[])
+       ORDER BY created_at`,
+      [walletKeys]
+    );
+
+    await recordDsarRequest(userId, 'export');
+    audit.log(userId, 'dsar_export', req.ip, req.headers['user-agent'], {
+      tables: Object.keys(tables).length,
+      transactions: transactions.length,
+    });
+
+    const exportedAt = new Date().toISOString();
+    res.set('Cache-Control', 'no-store');
+    res.set('Content-Disposition', `attachment; filename="afripay-data-export-${exportedAt.slice(0, 10)}.json"`);
+    res.json({
+      exported_at: exportedAt,
+      user: stripSecretColumns(userRows[0]),
+      transactions: transactions.map(stripSecretColumns),
+      tables,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/account/delete (password + step-up required)
+ * Closes the account. Refuses while the user still holds wallets: on-chain
+ * funds must be moved out with the merge flow first. Then, in one transaction,
+ * PII is pseudonymized on users, contacts/webauthn/push/webhooks are deleted,
+ * and the account is suspended so no existing token or login can succeed.
+ * Transactions are kept for AML record-keeping (5+ years).
+ */
+async function deleteMyAccount(req, res, next) {
+  const userId = req.user.userId;
+  const ip = req.ip;
+  const userAgent = req.headers['user-agent'];
+  const client = await db.pool.connect();
+  let avatarUrl = null;
+  try {
+    const { password } = req.body;
+    const { rows } = await client.query(
+      'SELECT email, password_hash, avatar_url FROM users WHERE id = $1 AND deleted_at IS NULL',
+      [userId]
+    );
+    const user = rows[0];
+    if (!user) return res.status(404).json({ error: 'Account not found' });
+
+    const passwordOk = await bcrypt.compare(password, user.password_hash);
+    if (!passwordOk) {
+      audit.log(userId, 'account_delete_failed', ip, userAgent, { reason: 'invalid_password' });
+      return res.status(403).json({ error: 'Invalid password' });
+    }
+
+    const { rows: walletRows } = await client.query(
+      'SELECT COUNT(*)::int AS count FROM wallets WHERE user_id = $1',
+      [userId]
+    );
+    if (walletRows[0].count > 0) {
+      return res.status(409).json({
+        error: 'Close all wallets with the account merge flow before deleting your account.',
+        code: 'WALLETS_NOT_CLOSED',
+      });
+    }
+
+    avatarUrl = user.avatar_url;
+    // Pseudonymous, unguessable replacements: the hash is salted with the
+    // random user id, and the password hash can never match a login.
+    const pseudonymEmail = crypto
+      .createHash('sha256')
+      .update(`${userId}:${user.email}`)
+      .digest('hex');
+    const unmatchablePasswordHash = crypto.randomBytes(32).toString('hex');
+
+    await client.query('BEGIN');
+    await client.query(
+      `UPDATE users SET
+         email = $2,
+         full_name = 'Deleted user',
+         phone = NULL,
+         password_hash = $3,
+         avatar_url = NULL,
+         pin_hash = NULL,
+         pin_setup_completed = FALSE,
+         totp_secret = NULL,
+         totp_enabled = FALSE,
+         backup_codes = NULL,
+         phone_otp_hash = NULL,
+         phone_otp_expires_at = NULL,
+         verification_token = NULL,
+         token_expires_at = NULL,
+         pending_email = NULL,
+         pending_email_token = NULL,
+         pending_email_token_expires_at = NULL,
+         push_subscription = NULL,
+         kyc_data = jsonb_build_object('document_filename', kyc_data->'document_filename'),
+         is_suspended = TRUE,
+         suspension_reason = 'Account deleted at user request',
+         suspended_at = NOW(),
+         deleted_at = NOW(),
+         updated_at = NOW()
+       WHERE id = $1`,
+      [userId, pseudonymEmail, unmatchablePasswordHash]
+    );
+    await client.query('DELETE FROM contacts WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM webauthn_credentials WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM totp_backup_codes WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM push_subscriptions WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM webhooks WHERE user_id = $1', [userId]);
+    await recordDsarRequest(userId, 'erasure');
+    await client.query('COMMIT');
+
+    // Post-commit side effects: a failure here must not undo the erasure.
+    await revokeAllUserSessions(userId).catch((err) =>
+      logger.error('Failed to revoke sessions after account deletion', { userId, error: err.message })
+    );
+    if (avatarUrl) {
+      const { deleteAvatar } = require('../services/avatarStorage');
+      await deleteAvatar(avatarUrl).catch((err) =>
+        logger.error('Failed to delete avatar after account deletion', { userId, error: err.message })
+      );
+    }
+    audit.log(userId, 'account_deleted', ip, userAgent);
+    res.clearCookie(COOKIE_NAME, { ...COOKIE_OPTIONS, maxAge: undefined });
+
+    res.json({
+      message: 'Your account has been deleted. Transaction records are retained as required by AML law.',
+      deleted_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(err);
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   register,
   login,
   refresh,
   logout,
   revokeDeviceTrust,
+  exportMyData,
+  deleteMyAccount,
   verifyEmail,
   resendVerification,
   verifyPhone,

@@ -33,6 +33,7 @@ const {
   getJobStatus,
   bulkKycUpdate,
   getAuditLogs,
+  getDsarRequests,
   getGeoDenialsReport,
   overrideAmlFlag,
   getAmlOverrides,
@@ -292,6 +293,7 @@ router.get('/notifications/dead-letter', getDeadLetterNotifications);
 // Immutable Audit Log (#698)
 // ---------------------------------------------------------------------------
 router.get('/audit-logs', getAuditLogs);
+router.get('/dsar-requests', getDsarRequests);
 router.get('/compliance/geo-denials', getGeoDenialsReport);
 
 /**
