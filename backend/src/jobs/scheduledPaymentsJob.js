@@ -151,13 +151,7 @@ async function processOne(payment) {
     }
   }
 
-  const feeBreakdown = await buildFeeBreakdown(payment.amount, payment.asset);
-  // The platform fee is taken from the gross amount; the recipient receives
-  // the net amount and the full breakdown is persisted with the transaction.
-  const feeBreakdown = await buildFeeBreakdown(payment.amount, payment.asset);
-
   let sentThisRun = false;
-  let sentNow = false;
   if (!transactionHash) {
     const result = await sendPayment({
       senderPublicKey: payment.sender_wallet,
@@ -170,7 +164,6 @@ async function processOne(payment) {
     transactionHash = result.transactionHash;
     ledger = result.ledger;
     sentThisRun = true;
-    sentNow = true;
   }
 
   // BE-149: The on-chain send already succeeded at this point. Any DB failure
@@ -198,7 +191,6 @@ async function processOne(payment) {
         feeBreakdown.platform_fee_amount,
         JSON.stringify(feeBreakdown),
       ]
-      [payment.sender_wallet, payment.recipient_wallet, payment.amount, payment.asset, payment.memo, transactionHash, feeBreakdown.platform_fee_amount, JSON.stringify(feeBreakdown)]
     );
 
     // Advance the schedule for recurring payments instead of marking them
@@ -225,7 +217,6 @@ async function processOne(payment) {
     }
 
     await client.query('COMMIT');
-    collectPlatformFee(feeBreakdown, payment.sender_wallet);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     // The payment was already sent on-chain; do not mark the schedule failed.
@@ -241,9 +232,6 @@ async function processOne(payment) {
   // Only collect the fee for a payment sent in this run; a reconciled payment
   // was sent (and its fee handled) by the run that crashed.
   if (sentThisRun) collectPlatformFee(feeBreakdown, payment.sender_wallet);
-  // Only collect the platform fee for a payment sent in this run; a reconciled
-  // payment had its fee collected by the run that sent it.
-  if (sentNow) collectPlatformFee(feeBreakdown, payment.sender_wallet);
 
   logger.info('Scheduled payment executed', { id: payment.id, tx_hash: transactionHash, ledger });
 }
