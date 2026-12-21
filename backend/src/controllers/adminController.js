@@ -837,7 +837,7 @@ async function getFraudShadowReport(req, res, next) {
 // ---------------------------------------------------------------------------
 // Bulk User Management (#692)
 // ---------------------------------------------------------------------------
-const { sendEmail } = require('../services/email');
+const { notify } = require('../services/notify');
 
 const BULK_MAX = 500;
 
@@ -857,7 +857,6 @@ function validateBulkRequest(req, res) {
 async function bulkSuspend(req, res, next) {
   if (!validateBulkRequest(req, res)) return;
   const { userIds, reason } = req.body;
-  const { persistAndBroadcast } = require('../services/notificationInbox');
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
@@ -880,10 +879,14 @@ async function bulkSuspend(req, res, next) {
 
     // Send in-app notifications for suspended users (fire-and-forget)
     affectedUsers.forEach(u => {
-      persistAndBroadcast(u.id, 'account_suspended', 'Account Suspended',
-        `Your account has been suspended. Reason: ${reason || 'Policy violation'}`,
-        { reason: reason || null }
-      ).catch(() => {});
+      notify(u.id, 'security_alert', {
+        inbox: {
+          type: 'account_suspended',
+          title: 'Account Suspended',
+          body: `Your account has been suspended. Reason: ${reason || 'Policy violation'}`,
+          data: { reason: reason || null },
+        },
+      }).catch(() => {});
     });
 
     res.json({ message: 'Users suspended', count: userIds.length });
@@ -898,7 +901,6 @@ async function bulkSuspend(req, res, next) {
 async function bulkUnsuspend(req, res, next) {
   if (!validateBulkRequest(req, res)) return;
   const { userIds } = req.body;
-  const { persistAndBroadcast } = require('../services/notificationInbox');
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
@@ -918,10 +920,14 @@ async function bulkUnsuspend(req, res, next) {
 
     // Send in-app notifications for unsuspended users (fire-and-forget)
     affectedUsers.forEach(u => {
-      persistAndBroadcast(u.id, 'account_unsuspended', 'Account Reinstated',
-        'Your account suspension has been lifted. You can now use AfriPay normally.',
-        {}
-      ).catch(() => {});
+      notify(u.id, 'security_alert', {
+        inbox: {
+          type: 'account_unsuspended',
+          title: 'Account Reinstated',
+          body: 'Your account suspension has been lifted. You can now use AfriPay normally.',
+          data: {},
+        },
+      }).catch(() => {});
     });
 
     res.json({ message: 'Users unsuspended', count: userIds.length });

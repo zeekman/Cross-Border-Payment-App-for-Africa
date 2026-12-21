@@ -35,6 +35,7 @@ const {
 const { scheduleTrustlineRetry } = require('../jobs/trustlineRetry');
 
 const { sendOTP } = require('../services/sms');
+const { notify } = require('../services/notify');
 const { recordSession, invalidateOtherSessions } = require('./sessionController');
 const { disconnectJti, disconnectUser } = require('../services/socketRegistry');
 
@@ -243,11 +244,16 @@ async function register(req, res, next) {
       }
     }
 
-    await sendVerificationEmail(email, raw);
+    // Auth-critical: essential skips preferences so the user can always verify.
+    await notify(userId, 'security_alert', {
+      email: () => sendVerificationEmail(email, raw),
+    }, { essential: true });
 
     if (phone && otpRaw) {
       recordPhoneOtpSend(userId, phone).catch(e => logger.warn('Phone OTP send log failed', { error: e.message }));
-      sendOTP(phone, otpRaw).catch(e => logger.warn('Registration OTP SMS failed', { error: e.message }));
+      notify(userId, 'security_alert', {
+        sms: () => sendOTP(phone, otpRaw),
+      }, { essential: true }).catch(e => logger.warn('Registration OTP SMS failed', { error: e.message }));
     }
     const body = {
       message: 'Account created. Please verify your email and phone number.',
@@ -431,7 +437,9 @@ async function login(req, res, next) {
         );
         if (parseInt(remaining.rows[0].count, 10) < 3) {
           const emailRow = await db.query('SELECT email FROM users WHERE id = $1', [user.id]);
-          sendBackupCodeWarningEmail(emailRow.rows[0].email, parseInt(remaining.rows[0].count, 10)).catch(() => {});
+          notify(user.id, 'security_alert', {
+            email: () => sendBackupCodeWarningEmail(emailRow.rows[0].email, parseInt(remaining.rows[0].count, 10)),
+          }).catch(() => {});
         }
       } else {
         // Device trust token allows skipping TOTP on a previously trusted device.
@@ -543,7 +551,9 @@ async function resendVerification(req, res, next) {
         'UPDATE users SET verification_token = $1, token_expires_at = $2 WHERE id = $3',
         [hashed, expiresAt, found.rows[0].id]
       ))
-      .then(() => sendVerificationEmail(email, raw))
+      .then(() => notify(found.rows[0].id, 'security_alert', {
+        email: () => sendVerificationEmail(email, raw),
+      }, { essential: true }))
       .catch((err) => logger.warn('resendVerification background task failed', { error: err.message }));
   } catch (err) {
     next(err);
@@ -757,7 +767,9 @@ async function resendPhoneOTP(req, res, next) {
     const resendAvailableAt = new Date(sentAt + PHONE_OTP_RESEND_COOLDOWN_MS).toISOString();
 
     try {
-      await sendOTP(user.phone, otpRaw);
+      await notify(userId, 'security_alert', {
+        sms: () => sendOTP(user.phone, otpRaw),
+      }, { essential: true });
     } catch (smsErr) {
       logger.warn('Phone OTP resend SMS failed', { userId, error: smsErr.message });
       return res.status(502).json({
@@ -1208,7 +1220,9 @@ async function forgotPassword(req, res, next) {
         `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
         [userId, tokenHash, expiresAt]
       ))
-      .then(() => sendPasswordResetEmail(email, raw))
+      .then(() => notify(userId, 'security_alert', {
+        email: () => sendPasswordResetEmail(email, raw),
+      }, { essential: true }))
       .catch((err) => logger.warn('forgotPassword background task failed', { error: err.message }));
   } catch (err) {
     next(err);
@@ -1345,7 +1359,9 @@ async function updateProfile(req, res, next) {
 
     if (otpRaw && phone) {
       recordPhoneOtpSend(userId, phone).catch(e => logger.warn('Phone OTP send log failed', { error: e.message }));
-      sendOTP(phone, otpRaw).catch(e => logger.warn('Profile update OTP SMS failed', { error: e.message }));
+      notify(userId, 'security_alert', {
+        sms: () => sendOTP(phone, otpRaw),
+      }, { essential: true }).catch(e => logger.warn('Profile update OTP SMS failed', { error: e.message }));
     }
 
     audit.log(userId, 'profile_update', req.ip, req.headers['user-agent']);
@@ -1381,8 +1397,12 @@ async function changeEmail(req, res, next) {
       [new_email, hashed, expiresAt, userId]
     );
 
-    await sendVerificationEmail(new_email, raw);
-    await sendEmailChangeRequestedNotice(user.email, new_email, req.ip, req.headers['user-agent']);
+    await notify(userId, 'security_alert', {
+      email: () => sendVerificationEmail(new_email, raw),
+    }, { essential: true });
+    await notify(userId, 'security_alert', {
+      email: () => sendEmailChangeRequestedNotice(user.email, new_email, req.ip, req.headers['user-agent']),
+    });
 
     audit.log(userId, 'email_change_requested', req.ip, req.headers['user-agent'], { new_email });
     res.json({ message: 'Verification email sent to new address. Check your inbox to confirm the change.' });

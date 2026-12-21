@@ -19,7 +19,7 @@ const { baseAccountAddress } = require("../utils/stellarAddress");
 const webhook = require("../services/webhook");
 const cache = require("../utils/cache");
 const { sendTransactionEmail, sendEscrowCancelledEmail } = require("../services/email");
-const { persistAndBroadcast } = require("../services/notificationInbox");
+const { notify } = require("../services/notify");
 const { checkVelocity, checkFraud, logFraudBlock } = require("../services/fraudDetection");
 const { withLock } = require("../utils/distributedLock");
 const { parseHistoryFrom, parseHistoryTo, normalizeAsset, validateDateRange } = require("../utils/historyQuery");
@@ -680,30 +680,32 @@ async function send(req, res, next) {
     // Fire-and-forget email notifications
     const emailTxData = { amount, asset, senderAddress: public_key, recipientAddress: recipient_address, memo: memo || null, txHash: txResult.transactionHash };
     db.query("SELECT email FROM users WHERE id = $1", [req.user.userId])
-      .then(({ rows }) => rows[0] && sendTransactionEmail(rows[0].email, "sent", emailTxData))
+      .then(({ rows }) => rows[0] && notify(req.user.userId, 'payment_sent', {
+        email: () => sendTransactionEmail(rows[0].email, "sent", emailTxData),
+      }))
       .catch(() => {});
     db.query(
-      "SELECT u.email FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
+      "SELECT u.id, u.email FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
       [recipientAccountAddress],
     )
-      .then(({ rows }) => rows[0] && sendTransactionEmail(rows[0].email, "received", emailTxData))
+      .then(({ rows }) => rows[0] && notify(rows[0].id, 'payment_received', {
+        email: () => sendTransactionEmail(rows[0].email, "received", emailTxData),
+      }))
       .catch(() => {});
 
     // Persist in-app notifications
-    persistAndBroadcast(req.user.userId, 'payment_sent', 'Payment Sent',
-      `You sent ${amount} ${asset} to ${recipient_address}`,
-      emailTxData
-    ).catch(() => {});
+    notify(req.user.userId, 'payment_sent', {
+      inbox: { type: 'payment_sent', title: 'Payment Sent', body: `You sent ${amount} ${asset} to ${recipient_address}`, data: emailTxData },
+    }).catch(() => {});
 
     db.query(
       "SELECT u.id AS user_id FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
       [recipientAccountAddress],
     ).then(({ rows }) => {
       if (rows[0]) {
-        persistAndBroadcast(rows[0].user_id, 'payment_received', 'Payment Received',
-          `You received ${amount} ${asset}`,
-          emailTxData
-        ).catch(() => {});
+        notify(rows[0].user_id, 'payment_received', {
+          inbox: { type: 'payment_received', title: 'Payment Received', body: `You received ${amount} ${asset}`, data: emailTxData },
+        }).catch(() => {});
       }
     }).catch(() => {});
 
@@ -1570,13 +1572,15 @@ async function cancelPendingEscrow(req, res, next) {
 
     // 7. Notify sender via email (fire-and-forget)
     db.query(
-      "SELECT u.email, u.full_name FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
+      "SELECT u.id, u.email, u.full_name FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
       [escrow.sender_wallet]
     )
       .then(({ rows }) => {
         if (!rows[0]) return;
-        const { email, full_name } = rows[0];
-        sendEscrowCancelledEmail(email, full_name, escrow.amount, escrow.asset, cancelTxHash).catch(() => {});
+        const { id, email, full_name } = rows[0];
+        notify(id, 'escrow_update', {
+          email: () => sendEscrowCancelledEmail(email, full_name, escrow.amount, escrow.asset, cancelTxHash),
+        }).catch(() => {});
       })
       .catch(() => {});
 
