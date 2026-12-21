@@ -240,13 +240,9 @@ async function runDeepHealthChecks() {
   }
   const staleJobs = Object.keys(jobs).filter((name) => jobs[name].stale);
 
-  // BE-036: surface which Horizon endpoint (primary/fallback) is currently
-  // active and how long the current fallback activation has lasted, so
-  // operators can see it directly in the deep health check output.
-  const horizonEndpoint = stellar.getHorizonEndpointStatus();
-  horizon.endpoint = horizonEndpoint;
-  // BE-036: checkHorizon() includes which Horizon endpoint (primary/fallback)
-  // is active and how long the current fallback activation has lasted.
+  // BE-036: checkHorizon() is the single source of truth for which Horizon
+  // endpoint (primary/fallback) is active and how long the current fallback
+  // activation has lasted.
   const horizonEndpoint = horizon.endpoint || {};
 
   const criticalFailed = database.status === 'unhealthy' || redis.status === 'unhealthy';
