@@ -49,6 +49,7 @@ const geoRestriction = require('./middleware/geoRestriction');
 const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
 const paymentSendValidators = require('./validators/paymentSendValidators');
+const paymentRequestValidators = require('./validators/paymentRequestValidators');
 
 const logger = require('./utils/logger');
 const { resolveTrustProxy } = require('./utils/trustProxy');
@@ -231,7 +232,9 @@ const swaggerOptions = {
         // Derived directly from the express-validator field spec in
         // validators/paymentSendValidators.js so the docs cannot drift from
         // what the runtime validators actually accept.
-        PaymentSendRequest: paymentSendValidators.openApiSchema
+        PaymentSendRequest: paymentSendValidators.openApiSchema,
+        // Same single-source pattern as PaymentSendRequest (BE-223).
+        PaymentRequestCreateRequest: paymentRequestValidators.openApiSchema
       }
     }
   },

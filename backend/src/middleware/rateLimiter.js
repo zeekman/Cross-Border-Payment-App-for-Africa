@@ -292,13 +292,14 @@ const dsarLimiter = rateLimit({
     makeHeaders(req, res, { limit: options.max, remaining: 0, resetTime: new Date(Date.now() + options.windowMs) });
     res.status(429).json({ error: 'Too many data requests. Please try again later.' });
   },
+});
+
 // ── Named per-route auth limiters (BE-194) ─────────────────────────────────
 // Mounted next to each route in routes/auth.js so a new auth route can't be
 // added without an explicit limiter. Per-user limiters must be mounted after
 // authMiddleware so req.user is populated; unauthenticated callers fall back
 // to the trusted IP.
 const WINDOW_5MIN = 5 * 60 * 1000;
-const WINDOW_1HOUR = 60 * 60 * 1000;
 
 function buildLimiter({ windowMs, max, prefix, keyGenerator, error, limitedResponse }) {
   return tagLimiter(rateLimit({
@@ -367,6 +368,16 @@ const smsSendLimiter = buildLimiter({
   prefix: 'sms-send',
   keyGenerator: makeKeyByUser,
   error: 'Too many SMS requests. Please try again later.',
+});
+
+// Payment-request creation: 20/hour per user (BE-223). Each request mints a
+// shareable link, so unthrottled creation is an easy spam/phishing vector.
+const paymentRequestCreateLimiter = buildLimiter({
+  windowMs: WINDOW_1HOUR,
+  max: 20,
+  prefix: 'payment-request-create',
+  keyGenerator: makeKeyByUser,
+  error: 'Too many payment requests. Please try again later.',
 });
 
 // Remaining account actions (refresh, logout, profile/2FA setup, etc.):
@@ -505,6 +516,7 @@ module.exports = {
   secondFactorLimiter,
   phoneOtpVerifyLimiter,
   smsSendLimiter,
+  paymentRequestCreateLimiter,
   authActionLimiter,
   RedisStore,
   getRateLimiterStatus,
