@@ -25,6 +25,8 @@ const db = require('../db');
 const { sendPayment } = require('../services/stellar');
 const logger = require('../utils/logger');
 const { buildFeeBreakdown, collectPlatformFee } = require('../services/fees');
+const recurringPayments = require('../services/recurringPayments');
+const { persistAndBroadcast } = require('../services/notificationInbox');
 
 // BE-150: lease duration for a claimed row. Rows in `processing` whose
 // `claimed_at` is older than this are considered abandoned (crash/deploy)
@@ -63,7 +65,7 @@ async function claimDuePayments() {
          updated_at = NOW()
      WHERE id IN (
        SELECT id FROM scheduled_payments
-       WHERE (status = 'pending' AND run_at <= NOW())
+       WHERE (status = 'pending' AND active AND run_at <= NOW())
           OR (status = 'processing' AND claimed_at < NOW() - ($1 || ' minutes')::interval)
        ORDER BY run_at
        LIMIT 50
@@ -119,7 +121,103 @@ async function findExistingPayment(payment) {
   }
 }
 
+// #1641: on-chain schedules are executed by the recurring-payments contract. The platform
+// executor key calls execute_payment; the user's custodial key is never used here.
+// Failures are recorded and the user is notified. They are not retried in a loop: the row
+// stays `failed` until the user resumes the schedule.
+async function processOnchain(payment) {
+  const scheduleId = payment.onchain_schedule_id;
+  let submitted = false;
+  try {
+    const before = await recurringPayments.getSchedule(scheduleId);
+    if (before.status !== 'Active') {
+      await recurringPayments.syncScheduleRow(payment.id, before);
+      return;
+    }
+    if (before.nextPaymentAt.getTime() > Date.now()) {
+      // Row was claimed before the contract's next due date (stale run_at). Re-sync and wait.
+      await recurringPayments.syncScheduleRow(payment.id, before);
+      return;
+    }
+
+    const { txHash } = await recurringPayments.executeSchedule(scheduleId);
+    submitted = true;
+
+    let after;
+    try {
+      after = await recurringPayments.getSchedule(scheduleId);
+    } catch (readErr) {
+      // The call is confirmed on-chain, so this must not fail the run. Re-sync on the next pass.
+      logger.error('Could not read on-chain schedule after execution', {
+        id: payment.id,
+        schedule_id: String(scheduleId),
+        tx_hash: txHash,
+        error: readErr.message,
+      });
+      await db.query(
+        `UPDATE scheduled_payments
+         SET status = 'pending', run_at = NOW() + interval '1 minute', claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
+         WHERE id = $1`,
+        [payment.id]
+      );
+      return;
+    }
+
+    if (after.executionsCompleted <= before.executionsCompleted) {
+      // Contract accepted the call but recorded a miss: no funds moved.
+      throw Object.assign(
+        new Error('Payment window missed: executed after the grace period, no funds moved'),
+        { code: 'PAYMENT_MISSED' }
+      );
+    }
+
+    await recurringPayments.syncScheduleRow(payment.id, after);
+    logger.info('On-chain scheduled payment executed', {
+      id: payment.id,
+      schedule_id: String(scheduleId),
+      tx_hash: txHash,
+    });
+  } catch (err) {
+    logger.error('On-chain scheduled payment failed', {
+      id: payment.id,
+      schedule_id: String(scheduleId),
+      error: err.message,
+    });
+    // Outcome unknown (confirmation timed out) or unexpected error after a confirmed execution:
+    // the payment may already have moved, so leave the row for a re-sync instead of failing it.
+    if (err.code === 'TX_TIMEOUT' || (submitted && err.code !== 'PAYMENT_MISSED')) {
+      await db.query(
+        `UPDATE scheduled_payments
+         SET status = 'pending', run_at = NOW() + interval '1 minute', claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
+         WHERE id = $1`,
+        [payment.id]
+      ).catch(() => {});
+      return;
+    }
+    await db.query(
+      `UPDATE scheduled_payments
+       SET status = 'failed', last_error = $1, claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
+       WHERE id = $2`,
+      [err.message, payment.id]
+    ).catch(() => {});
+    await persistAndBroadcast(
+      payment.user_id,
+      'scheduled_payment_failed',
+      'Scheduled payment failed',
+      err.message,
+      { scheduled_payment_id: payment.id }
+    ).catch((notifyErr) => {
+      logger.error('Failed to notify user of on-chain payment failure', {
+        id: payment.id,
+        error: notifyErr.message,
+      });
+    });
+  }
+}
+
 async function processOne(payment) {
+  if (payment.mode === 'onchain') return processOnchain(payment);
+
   const walletResult = await db.query(
     'SELECT encrypted_secret_key FROM wallets WHERE public_key = $1',
     [payment.sender_wallet]
@@ -151,13 +249,7 @@ async function processOne(payment) {
     }
   }
 
-  const feeBreakdown = await buildFeeBreakdown(payment.amount, payment.asset);
-  // The platform fee is taken from the gross amount; the recipient receives
-  // the net amount and the full breakdown is persisted with the transaction.
-  const feeBreakdown = await buildFeeBreakdown(payment.amount, payment.asset);
-
   let sentThisRun = false;
-  let sentNow = false;
   if (!transactionHash) {
     const result = await sendPayment({
       senderPublicKey: payment.sender_wallet,
@@ -170,7 +262,6 @@ async function processOne(payment) {
     transactionHash = result.transactionHash;
     ledger = result.ledger;
     sentThisRun = true;
-    sentNow = true;
   }
 
   // BE-149: The on-chain send already succeeded at this point. Any DB failure
@@ -198,7 +289,6 @@ async function processOne(payment) {
         feeBreakdown.platform_fee_amount,
         JSON.stringify(feeBreakdown),
       ]
-      [payment.sender_wallet, payment.recipient_wallet, payment.amount, payment.asset, payment.memo, transactionHash, feeBreakdown.platform_fee_amount, JSON.stringify(feeBreakdown)]
     );
 
     // Advance the schedule for recurring payments instead of marking them
@@ -225,7 +315,6 @@ async function processOne(payment) {
     }
 
     await client.query('COMMIT');
-    collectPlatformFee(feeBreakdown, payment.sender_wallet);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     // The payment was already sent on-chain; do not mark the schedule failed.
@@ -241,9 +330,6 @@ async function processOne(payment) {
   // Only collect the fee for a payment sent in this run; a reconciled payment
   // was sent (and its fee handled) by the run that crashed.
   if (sentThisRun) collectPlatformFee(feeBreakdown, payment.sender_wallet);
-  // Only collect the platform fee for a payment sent in this run; a reconciled
-  // payment had its fee collected by the run that sent it.
-  if (sentNow) collectPlatformFee(feeBreakdown, payment.sender_wallet);
 
   logger.info('Scheduled payment executed', { id: payment.id, tx_hash: transactionHash, ledger });
 }
