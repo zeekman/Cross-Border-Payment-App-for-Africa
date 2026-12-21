@@ -52,6 +52,21 @@ contract_id() {
   echo "${!var}"
 }
 
+# The CONTRACT_VERSION the new WASM will report after migrate. Read from the
+# contract source (governance.rs is authoritative; lib.rs is a fallback).
+expected_version() {
+  local dir="$CONTRACTS_DIR/$1" src v
+  for src in "$dir/src/governance.rs" "$dir/src/lib.rs"; do
+    [ -f "$src" ] || continue
+    v=$(sed -n 's/^pub const CONTRACT_VERSION: u32 = \([0-9][0-9]*\);.*/\1/p' "$src" | head -1)
+    if [ -n "$v" ]; then
+      echo "$v"
+      return 0
+    fi
+  done
+  log_error "CONTRACT_VERSION not found in $1 source"
+}
+
 invoke() {
   local id=$1; shift
   "$CLI" contract invoke --id "$id" --source "$SOROBAN_ADMIN_KEYPAIR" --network "$NETWORK" -- "$@"
@@ -106,13 +121,17 @@ main() {
       # invocation ends) and emits no version. migrate must run in the SAME
       # deployment run so the new code's per-version steps execute and the
       # on-chain ContractVersion is advanced.
+      local expected version
+      expected=$(expected_version "$contract")
       invoke "$id" execute_upgrade --admin "$ADMIN_ADDRESS"
-      log_info "Running migrate in the new code..."
+      log_info "Running migrate in the new code (target version $expected)..."
       invoke "$id" migrate --admin "$ADMIN_ADDRESS"
-      local version
       version=$(invoke "$id" get_contract_version | tail -1)
       log_info "On-chain contract version after migrate: $version"
-      log_success "Upgrade executed and migrated"
+      if [ "$version" != "$expected" ]; then
+        log_error "Version mismatch for $contract: on-chain=$version, expected=$expected. Do NOT re-run migrate blindly; investigate first (see UPGRADING.md, Rollback)."
+      fi
+      log_success "Upgrade executed and migrated to v$expected"
       ;;
     cancel)
       invoke "$id" cancel_upgrade --admin "$ADMIN_ADDRESS"
