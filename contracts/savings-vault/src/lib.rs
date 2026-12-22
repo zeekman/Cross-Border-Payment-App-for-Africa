@@ -203,6 +203,10 @@ impl SavingsVaultContract {
         if env.storage().instance().has(&DataKey::TokenAddress) {
             panic_with_error!(env, Error::AlreadyInitialized);
         }
+        // A penalty above 100% would make `withdraw_amount` negative.
+        if penalty_bps > 10_000 {
+            panic!("penalty_bps must be <= 10000");
+        }
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::TokenAddress, &token_address);
         env.storage().instance().set(&DataKey::PenaltyBps, &penalty_bps);
@@ -685,7 +689,10 @@ impl SavingsVaultContract {
             .checked_div(denominator)
             .expect("interest calculation division error");
         if interest <= 0 {
-            vault.last_accrue_time = now;
+            // Rounded to zero: keep `last_accrue_time` so the period keeps
+            // growing and is floored once over its full span. Advancing here
+            // would discard the fraction on every call, so frequent accruals
+            // on small balances would never earn interest.
             return 0;
         }
         vault.accrued_interest = vault

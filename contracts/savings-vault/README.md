@@ -246,6 +246,8 @@ A distributor key (private key or hot wallet) is compromised, lost, or needs sch
 - **Yield & Interest Accrual Model**: Interest accrual (`accrue_interest`) is strictly **time-weighted** continuously based on elapsed seconds:
   $$\text{interest} = \frac{\text{balance} \times \text{rate\_bps} \times \Delta t}{10000 \times \text{SECONDS\_PER\_YEAR}}$$
 - Depositing immediately prior to an accrual period and withdrawing immediately after captures only interest proportional to the elapsed seconds ($\Delta t$), making "flash deposit" gaming unviable.
+- **Rounding**: interest is floored (`checked_div`), so rounding favours the **platform**, by less than one unit per accrual. If an accrual rounds to zero, `last_accrue_time` is not advanced, so the unpaid fraction is folded into the next accrual instead of being lost.
+- **Penalty rounding**: `penalty = amount * penalty_bps / 10_000` is floored, so rounding favours the **user**. `penalty_bps` must be `<= 10000` (enforced at `initialize`). The withdrawal payout is `amount - penalty` plus settled interest, so principal plus penalty equals the withdrawn amount exactly.
 
 ### SC-033: Emergency Mode & Recovery
 - The admin can announce a withdrawal (`announce_emergency`) and, separately, activate emergency mode (`activate_emergency`). Each track has a 48-hour delay before its payout function (`emergency_withdraw` / `emergency_return_funds`) can run. See "Emergency Mode State Machine" above for the full rules.
