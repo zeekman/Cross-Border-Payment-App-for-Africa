@@ -3,9 +3,11 @@ const path = require('path');
 const db = require('../db');
 const audit = require('../services/audit');
 const logger = require('../utils/logger');
-const { persistAndBroadcast } = require('../services/notificationInbox');
+const { notify } = require('../services/notify');
 const { enqueueEmail, escapeHtml } = require('../services/email');
+const { parsePagination, buildKeysetWhere, formatPage } = require('../utils/pagination');
 
+const MAX_MESSAGE_LENGTH = 5000;
 const VALID_TYPES = ['wrong_address', 'wrong_amount', 'failed_deducted', 'other'];
 const VALID_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
 // Allowed admin status transitions. A closed ticket can only be reopened by an admin.
@@ -22,6 +24,34 @@ function cleanupFiles(files) {
   for (const f of files) {
     try { fs.unlinkSync(f.path); } catch {}
   }
+}
+
+/**
+ * Normalise a support message body to capped plain text.
+ * Any HTML is stripped server-side (allow-list of nothing) so stored XSS is impossible.
+ * Returns { ok: true, value } or { ok: false, error }.
+ */
+function sanitizeMessageBody(raw) {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Message body must be a string' };
+  }
+  // Strip HTML tags and decode the handful of entities that could smuggle markup.
+  const plain = raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/<[^>]*>/g, '')
+    .trim();
+  if (!plain) {
+    return { ok: false, error: 'Message body cannot be empty' };
+  }
+  if (plain.length > MAX_MESSAGE_LENGTH) {
+    return { ok: false, error: `Message body cannot exceed ${MAX_MESSAGE_LENGTH} characters` };
+  }
+  return { ok: true, value: plain };
 }
 
 async function createTicket(req, res, next) {
@@ -124,12 +154,16 @@ async function getAttachment(req, res, next) {
       return res.status(404).json({ error: 'File not found on server' });
     }
 
-    res.setHeader('Content-Type', attachment.mime_type);
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${attachment.original_name.replace(/"/g, '\\"')}"`
-    );
+    // Always force a download and neutralise any active content in the file.
+    const safeName = String(attachment.original_name || 'attachment')
+      .replace(/[\r\n"]/g, '_')
+      .replace(/[^\x20-\x7E]/g, '_');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Content-Length', attachment.size_bytes);
 
     fs.createReadStream(attachment.storage_path).pipe(res);
@@ -170,15 +204,19 @@ async function findOwnTicket(ticketId, userId) {
 
 async function notifyUser(ticket, title, body) {
   try {
-    await persistAndBroadcast(ticket.user_id, 'support_ticket', title, body, { ticket_id: ticket.id });
-    const { rows } = await db.query('SELECT email FROM users WHERE id = $1', [ticket.user_id]);
-    if (rows[0] && rows[0].email) {
-      await enqueueEmail({
-        to: rows[0].email,
-        subject: `[Support #${ticket.id}] ${title}`,
-        html: `<p>${escapeHtml(body)}</p><p>Ticket #${ticket.id}</p>`,
-      });
-    }
+    await notify(ticket.user_id, 'dispute_update', {
+      inbox: { type: 'support_ticket', title, body, data: { ticket_id: ticket.id } },
+      email: async () => {
+        const { rows } = await db.query('SELECT email FROM users WHERE id = $1', [ticket.user_id]);
+        if (rows[0] && rows[0].email) {
+          await enqueueEmail({
+            to: rows[0].email,
+            subject: `[Support #${ticket.id}] ${title}`,
+            html: `<p>${escapeHtml(body)}</p><p>Ticket #${ticket.id}</p>`,
+          });
+        }
+      },
+    });
   } catch (err) {
     logger.warn('Failed to notify user about support ticket update', {
       error: err.message,
@@ -188,10 +226,16 @@ async function notifyUser(ticket, title, body) {
 }
 
 async function addMessage(ticketId, authorId, authorRole, body) {
+  const sanitized = sanitizeMessageBody(body);
+  if (!sanitized.ok) {
+    const err = new Error(sanitized.error);
+    err.status = 400;
+    throw err;
+  }
   const { rows } = await db.query(
     `INSERT INTO support_messages (ticket_id, author_id, author_role, body)
      VALUES ($1, $2, $3, $4) RETURNING *`,
-    [ticketId, authorId, authorRole, body]
+    [ticketId, authorId, authorRole, sanitized.value]
   );
   await db.query('UPDATE support_tickets SET updated_at = NOW() WHERE id = $1', [ticketId]);
   return rows[0];
@@ -229,6 +273,7 @@ async function addUserMessage(req, res, next) {
     }
     res.status(201).json({ message });
   } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     next(err);
   }
 }
@@ -357,15 +402,18 @@ async function adminAddMessage(req, res, next) {
       id: String(ticket.id),
       newValue: { message_id: message.id },
     });
-    await notifyUser(ticket, 'New reply from support', req.body.body.slice(0, 200));
+    await notifyUser(ticket, 'New reply from support', message.body.slice(0, 200));
     res.status(201).json({ message });
   } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     next(err);
   }
 }
 
 module.exports = {
   VALID_STATUSES,
+  MAX_MESSAGE_LENGTH,
+  sanitizeMessageBody,
   createTicket,
   listTickets,
   getAttachment,

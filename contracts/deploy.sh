@@ -248,6 +248,16 @@ EXPECTED_WASM_HASH=$(sha256sum "$WASM_FILE" | awk '{print $1}')
 echo "Expected WASM hash: $EXPECTED_WASM_HASH"
 echo -e "${GREEN}✓ WASM hash computed${NC}"
 
+# Compare the hash with the per-contract changelog entry for this CONTRACT_VERSION.
+# Warns only; the on-chain check below and EXPECTED_WASM_HASH remain the gates.
+source "$CONTRACT_DIR/scripts/changelog-check.sh"
+CONTRACT_VERSION_VALUE=$(contract_version "$CONTRACT_DIR/$CONTRACT_SUBDIR" || echo "unknown")
+if [ "$CONTRACT_VERSION_VALUE" = "unknown" ]; then
+    echo -e "${YELLOW}WARNING: could not read CONTRACT_VERSION for $TARGET_CONTRACT; changelog not checked.${NC}"
+else
+    check_changelog "$CONTRACT_DIR/CHANGELOG.md" "$TARGET_CONTRACT" "$CONTRACT_VERSION_VALUE" "$EXPECTED_WASM_HASH"
+fi
+
 # Step 3.6: Pre-network quality gate — mirror SC-001's CI job (full cargo build + cargo test).
 # This MUST pass immediately before ANY on-chain action (deploy/initialize) against a real
 # network (testnet or mainnet). Contract upgrades are irreversible, so deploy.sh will not

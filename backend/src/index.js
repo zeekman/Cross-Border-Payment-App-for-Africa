@@ -1,5 +1,9 @@
 require('dotenv').config();
 
+// OpenTelemetry must be initialised before other modules are required so
+// auto-instrumentation can patch http/pg/redis/undici. No-op when disabled.
+const tracing = require('./utils/tracing');
+
 const Sentry = require('@sentry/node');
 
 Sentry.init({

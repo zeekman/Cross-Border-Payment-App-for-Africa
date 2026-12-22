@@ -216,6 +216,51 @@ async function confirmPayout({ encryptedSecretKey, escrowId }) {
 }
 
 /**
+ * Agent confirms a partial payout, releasing `amount` (in stroops) from escrow.
+ * Returns { txHash }.
+ */
+async function partialConfirmPayout({ encryptedSecretKey, escrowId, amount }) {
+  const secretKey = decryptSecret(encryptedSecretKey);
+  const keypair = StellarSdk.Keypair.fromSecret(secretKey);
+  const agent = keypair.publicKey();
+  const rpc = getRpc();
+
+  const account = await rpc.getAccount(agent);
+  const contract = new StellarSdk.Contract(CONTRACT_ID);
+  const fee = await getRecommendedFee(rpc);
+
+  const args = [
+    StellarSdk.nativeToScVal(agent, { type: "address" }),
+    StellarSdk.nativeToScVal(BigInt(escrowId), { type: "u64" }),
+    StellarSdk.nativeToScVal(BigInt(amount), { type: "i128" }),
+  ];
+
+  const tx = new StellarSdk.TransactionBuilder(account, {
+    fee,
+    networkPassphrase,
+  })
+    .addOperation(contract.call("partial_confirm_payout", ...args))
+    .setTimeout(30)
+    .build();
+
+  const prepared = await rpc.prepareTransaction(tx);
+  prepared.sign(keypair);
+
+  const result = await rpc.sendTransaction(prepared);
+  if (result.status === "ERROR") {
+    throw toApiError(result, 'agentEscrow');
+  }
+
+  const response = await waitForSorobanTx(rpc, result, { timeoutMs: CONFIRMATION_TIMEOUT_MS });
+
+  if (response.status !== "SUCCESS") {
+    throw toApiError(response, 'agentEscrow');
+  }
+
+  return { txHash: result.hash };
+}
+
+/**
  * Sender cancels escrow after the 48-hour window.
  * Returns { txHash }.
  */

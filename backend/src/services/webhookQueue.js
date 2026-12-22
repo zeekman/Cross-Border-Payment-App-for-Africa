@@ -24,6 +24,7 @@ const db = require('../db');
 const logger = require('../utils/logger');
 const metrics = require('../utils/metrics');
 const webhook = require('./webhook');
+const { cleanupWebhookDeliveries } = require('../jobs/cleanupWebhookDeliveries');
 
 const QUEUE_NAME = 'webhook-delivery';
 /** WEBHOOK_QUEUE_NAME overrides the name, e.g. to isolate integration tests or environments sharing one Redis. */
@@ -35,12 +36,14 @@ const MAX_SCHEDULE_LENGTH = 20;
 const DEFAULT_MAX_CONSECUTIVE_FAILURES = 5;
 const DEFAULT_WORKER_CONCURRENCY = 5;
 const DEPTH_SAMPLE_MS = 15_000;
+const RETENTION_SWEEP_MS = 24 * 3_600_000;
 
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
 let queue = null;
 let worker = null;
 let depthTimer = null;
+let retentionTimer = null;
 let activeConfig = null;
 
 /** "30s", "5m", "2h" or "1d" to milliseconds, or null if the token is not a duration. */
@@ -120,7 +123,7 @@ async function resetConsecutiveFailures(webhookId) {
  * Throws on failure so BullMQ schedules the next retry from the backoff schedule.
  */
 async function processWebhookJob(job) {
-  const { webhookId, payload } = job.data;
+  const { webhookId, payload, redelivery } = job.data;
   const attempt = (job.attemptsMade || 0) + 1;
   const maxAttempts = job.opts?.attempts || 1;
 
@@ -139,7 +142,9 @@ async function processWebhookJob(job) {
   }
 
   try {
-    const { statusCode } = await webhook.attemptDelivery(row, payload, attempt, maxAttempts);
+    const { statusCode } = await webhook.attemptDelivery(row, payload, attempt, maxAttempts, {
+      redelivery: redelivery === true,
+    });
     await resetConsecutiveFailures(webhookId);
     count('delivered');
     return { statusCode };
@@ -154,24 +159,24 @@ async function processWebhookJob(job) {
 }
 
 async function notifyOwner(userId, type, title, body, data) {
+  const { notify } = require('./notify');
   try {
-    const { persistAndBroadcast } = require('./notificationInbox');
-    await persistAndBroadcast(userId, type, title, body, data);
-  } catch (err) {
-    logger.warn('Failed to create webhook notification', { userId, type, error: err.message });
-  }
-  try {
-    const { rows } = await db.query(`SELECT email FROM users WHERE id = $1`, [userId]);
-    if (!rows[0]?.email) return;
-    const { enqueueEmail, escapeHtml } = require('./email');
-    await enqueueEmail({
-      to: rows[0].email,
-      subject: title,
-      html: `<p>${escapeHtml(body)}</p>`,
-      text: body,
+    await notify(userId, 'system_update', {
+      inbox: { type, title, body, data },
+      email: async () => {
+        const { rows } = await db.query(`SELECT email FROM users WHERE id = $1`, [userId]);
+        if (!rows[0]?.email) return;
+        const { enqueueEmail, escapeHtml } = require('./email');
+        await enqueueEmail({
+          to: rows[0].email,
+          subject: title,
+          html: `<p>${escapeHtml(body)}</p>`,
+          text: body,
+        });
+      },
     });
   } catch (err) {
-    logger.warn('Failed to email webhook notification', { userId, type, error: err.message });
+    logger.warn('Failed to notify webhook owner', { userId, type, error: err.message });
   }
 }
 
@@ -308,6 +313,14 @@ function initWebhookQueue() {
   depthTimer = setInterval(() => void sampleQueueDepth(), DEPTH_SAMPLE_MS);
   depthTimer.unref();
 
+  // Delivery log retention (WEBHOOK_DELIVERY_RETENTION_DAYS). Runs in every process
+  // that has the queue; the DELETE is idempotent, so replicas can overlap safely.
+  const sweepRetention = () =>
+    cleanupWebhookDeliveries().catch((err) => logger.warn('Webhook delivery log cleanup failed', { error: err.message }));
+  void sweepRetention();
+  retentionTimer = setInterval(() => void sweepRetention(), RETENTION_SWEEP_MS);
+  retentionTimer.unref();
+
   logger.info('Webhook queue initialized', {
     attempts: config.attempts,
     concurrency: config.concurrency,
@@ -324,16 +337,23 @@ function getWebhookQueue() {
   return queue;
 }
 
-/** Add one durable delivery job for (event, subscriber). The job holds no secret. */
-async function enqueueDelivery({ webhookId, userId, payload }) {
+/**
+ * Add one durable delivery job for (event, subscriber). The job holds no secret.
+ * `redelivery` marks a manual redelivery (X-AfriPay-Redelivery header).
+ */
+async function enqueueDelivery({ webhookId, userId, payload, redelivery = false }) {
   if (!queue) throw new Error('Webhook queue is not running');
-  return queue.add('deliver', { webhookId, userId, payload });
+  return queue.add('deliver', { webhookId, userId, payload, redelivery });
 }
 
 async function drainWebhookQueue() {
   if (depthTimer) {
     clearInterval(depthTimer);
     depthTimer = null;
+  }
+  if (retentionTimer) {
+    clearInterval(retentionTimer);
+    retentionTimer = null;
   }
   if (worker) await worker.close();
   if (queue) await queue.close();

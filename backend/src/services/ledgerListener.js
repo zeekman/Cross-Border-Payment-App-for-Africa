@@ -353,12 +353,14 @@ function handleGlobalPayment(payment) {
     });
   }
   if (pushUserId) {
-    // Lazy require: notificationController depends on this module.
-    const { sendPushToUser } = require('../controllers/notificationController');
-    sendPushToUser(pushUserId, {
-      title: 'Payment Received',
-      body: `You received ${amount} ${asset}`,
-      data: { from, amount, asset, to_muxed_id: payment.to_muxed_id || null, txHash: payment.transaction_hash },
+    // Lazy require: keeps notify (and its webpush/inbox deps) out of this module's load path.
+    const { notify } = require('./notify');
+    const pushTitle = 'Payment Received';
+    const pushBody = `You received ${amount} ${asset}`;
+    const pushData = { from, amount, asset, to_muxed_id: payment.to_muxed_id || null, txHash: payment.transaction_hash };
+    notify(pushUserId, 'payment_received', {
+      push: { title: pushTitle, body: pushBody, data: pushData },
+      inbox: { type: 'push', title: pushTitle, body: pushBody, data: pushData },
     }).catch((err) => logger.warn('Push send failed', { userId: pushUserId, error: err.message }));
   }
   logger.info('Payment received', { to, amount, asset, from });

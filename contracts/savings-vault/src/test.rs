@@ -1378,7 +1378,7 @@ fn test_emergency_return_funds_pays_accrued_interest() {
 // ── SC-183: governance pause blocks inflows but never exits ───────────────────
 
 #[test]
-#[should_panic(expected = "Contract is paused")]
+#[should_panic(expected = "Error(Contract, #903)")]
 fn test_deposit_rejected_while_paused() {
     let (env, client, admin, usdc_id) = setup();
     let user = Address::generate(&env);

@@ -74,10 +74,13 @@ async function getAnchorInfo() {
     const sep24Match = text.match(/TRANSFER_SERVER_SEP0024\s*=\s*"([^"]+)"/);
     // SEP-6 non-interactive transfer server (fallback)
     const sep6Match = text.match(/TRANSFER_SERVER\s*=\s*"([^"]+)"/);
+    // SEP-38 anchor RFQ quote server
+    const sep38Match = text.match(/ANCHOR_QUOTE_SERVER\s*=\s*"([^"]+)"/);
 
     const info = {
       transferServerSep24: sep24Match ? sep24Match[1] : null,
       transferServerSep6: sep6Match ? sep6Match[1] : null,
+      quoteServer: sep38Match ? sep38Match[1] : null,
       anchorUrl,
     };
 

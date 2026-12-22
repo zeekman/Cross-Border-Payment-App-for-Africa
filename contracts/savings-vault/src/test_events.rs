@@ -35,8 +35,8 @@ fn events_savings_vault_flow() {
     client.initialize(&admin, &usdc_id, &1000u32);
     snap.capture("initialize");
 
-    client.update_interest_rate(&admin, &500u32);
-    snap.capture("update_interest_rate");
+    client.set_interest_rate(&admin, &500u32);
+    snap.capture("set_interest_rate");
 
     let unlock = env.ledger().timestamp() + 86_400;
     client.deposit(&user, &AMOUNT, &unlock);
