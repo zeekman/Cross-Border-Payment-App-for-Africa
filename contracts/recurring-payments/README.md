@@ -20,7 +20,7 @@ A Soroban smart contract that lets users authorize on-chain recurring transfers 
 | `cancel_recurring_payment(sender, schedule_id)` | sender | Cancels an active or paused schedule |
 | `update_amount(sender, schedule_id, new_amount)` / `update_recipient(sender, schedule_id, new_recipient)` | sender | Change future payments |
 | `get_schedule(schedule_id)` | — | Read a schedule by ID |
-| `get_user_schedules(sender, start, limit)` / `get_active_schedules(start, limit)` | — | Paginated schedule IDs |
+| `get_user_schedules(sender, start, limit)` / `get_active_schedules(start, limit)` | — | Paginated schedule IDs (`start`/`limit` are `u32`; `start` is a 0-based offset, `limit` is capped at `MAX_PAGE_SIZE` = 100) |
 | `get_missed_executions(schedule_id)` / `get_remaining_executions(schedule_id)` | — | Miss counter / payments left |
 
 The old aliases `authorize_recurring`, `cancel_recurring`, `get_recurring_payment`
