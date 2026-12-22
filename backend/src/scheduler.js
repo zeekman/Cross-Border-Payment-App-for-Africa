@@ -40,6 +40,7 @@ const NOTIFICATION_CLEANUP_CRON = process.env.CRON_NOTIFICATION_CLEANUP || '0 2 
 const PAYMENT_REQUEST_CLEANUP_CRON = process.env.PAYMENT_REQUEST_CLEANUP_CRON || '0 * * * *';
 const FEE_CONFIG_REMINDER_CRON  = process.env.CRON_FEE_CONFIG_REMINDER  || '0 * * * *';
 const TX_CONFIRMATION_CRON      = process.env.CRON_TX_CONFIRMATION_RECONCILIATION || '* * * * *';
+const SAVINGS_RECONCILIATION_CRON = process.env.CRON_SAVINGS_RECONCILIATION || '0 */6 * * *';
 const REFERRAL_REWARD_EXPIRY_CRON = process.env.CRON_REFERRAL_REWARD_EXPIRY || '0 * * * *';
 
 // BE-221: when Redis is unavailable, jobs only run unlocked if explicitly allowed.
@@ -175,6 +176,11 @@ function startScheduler() {
   register('kycExpiryJob', KYC_EXPIRY_CRON, checkKycDocumentExpiry);
   register('kycDocumentRetentionJob', KYC_RETENTION_CRON, runKycDocumentRetention);
   register('loyaltyMintJob', LOYALTY_MINT_CRON, processLoyaltyMintQueue, { lockTtlMs: 55 * 1000 });
+
+  if (process.env.SAVINGS_VAULT_CONTRACT_ID) {
+    const { reconcileSavingsVaults } = require('./jobs/savingsReconciliationJob');
+    register('savingsReconciliationJob', SAVINGS_RECONCILIATION_CRON, reconcileSavingsVaults, { lockTtlMs: 55 * 60 * 1000 });
+  }
 
   const { refreshDailyAggregates } = require('./services/analyticsRefresh');
   register('analyticsMatViewRefresh', ANALYTICS_REFRESH_CRON, async () => {
