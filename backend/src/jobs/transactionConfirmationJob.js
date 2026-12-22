@@ -5,24 +5,47 @@ const { TransactionRecordSchema, validateHorizonResponse } = require('../utils/h
 
 const BATCH_SIZE = 100;
 
+// Rows claimed into 'confirming' whose lease is older than this are considered
+// abandoned (crash/deploy) and become reclaimable by the next run.
+const LEASE_MINUTES = parseInt(process.env.TX_CONFIRMATION_LEASE_MINUTES || '5', 10);
+
+const WORKER_ID = process.env.HOSTNAME || `worker-${process.pid}`;
+
+// Atomically claim a bounded batch of rows. `FOR UPDATE SKIP LOCKED` means two
+// concurrent workers never claim the same row, and the lease on `claimed_at`
+// lets a crashed worker's rows be reclaimed after LEASE_MINUTES.
+async function claimConfirmingTransactions() {
+  const { rows } = await db.query(
+    `UPDATE transactions
+     SET status = 'confirming',
+         claimed_by = $2,
+         claimed_at = NOW()
+     WHERE id IN (
+       SELECT id FROM transactions
+       WHERE status = 'confirming'
+         AND tx_hash IS NOT NULL
+         AND (claimed_at IS NULL OR claimed_at < NOW() - ($1 || ' minutes')::interval)
+       ORDER BY created_at ASC
+       LIMIT $3
+       FOR UPDATE SKIP LOCKED
+     )
+     RETURNING id, tx_hash, confirmation_expires_at`,
+    [String(LEASE_MINUTES), WORKER_ID, BATCH_SIZE],
+  );
+  return rows;
+}
+
 async function setFinalStatus(transactionId, status) {
   await db.query(
     `UPDATE transactions
-     SET status = $2, confirmed_at = NOW()
+     SET status = $2, confirmed_at = NOW(), claimed_by = NULL, claimed_at = NULL
      WHERE id = $1 AND status = 'confirming'`,
     [transactionId, status],
   );
 }
 
 async function reconcileTransactionConfirmations() {
-  const { rows } = await db.query(
-    `SELECT id, tx_hash, confirmation_expires_at
-     FROM transactions
-     WHERE status = 'confirming' AND tx_hash IS NOT NULL
-     ORDER BY created_at ASC
-     LIMIT $1`,
-    [BATCH_SIZE],
-  );
+  const rows = await claimConfirmingTransactions();
 
   for (const transaction of rows) {
     try {
@@ -46,8 +69,15 @@ async function reconcileTransactionConfirmations() {
           error: err.message,
         });
       }
+      // Release the claim so the row is retried on the next run rather than
+      // waiting out the full lease.
+      await db.query(
+        `UPDATE transactions SET claimed_by = NULL, claimed_at = NULL
+         WHERE id = $1 AND status = 'confirming'`,
+        [transaction.id],
+      );
     }
   }
 }
 
-module.exports = { reconcileTransactionConfirmations };
+module.exports = { reconcileTransactionConfirmations, claimConfirmingTransactions };

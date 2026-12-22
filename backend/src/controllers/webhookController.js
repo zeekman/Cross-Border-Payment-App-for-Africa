@@ -7,6 +7,12 @@ const { retryDelivery, attemptDelivery, enqueueRedeliveries } = require('../serv
 const { isQueueEnabled } = require('../services/webhookQueue');
 
 const { WEBHOOK_EVENTS: VALID_EVENTS, WEBHOOK_EVENT_DESCRIPTIONS } = require('../services/webhookEvents');
+const {
+  parsePagination,
+  buildKeysetWhere,
+  formatPage,
+  markLegacyPagination,
+} = require('../utils/pagination');
 
 // Shared URL validation for create/update: HTTPS-only + SSRF check.
 async function validateWebhookUrl(url) {

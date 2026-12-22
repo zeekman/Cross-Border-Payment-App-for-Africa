@@ -30,6 +30,10 @@ export default function ResetPassword() {
   const [tokenStatus, setTokenStatus] = useState('checking'); // 'checking' | 'valid' | 'expired'
   const [expiresAt, setExpiresAt] = useState(null);
   const [countdown, setCountdown] = useState('');
+  // Backend-reported policy / breached-password error (e.g. HIBP match)
+  const [serverError, setServerError] = useState('');
+  // Distinguishes an already-used (single-use) token from a plain expiry
+  const [tokenReason, setTokenReason] = useState('expired'); // 'expired' | 'used'
 
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
@@ -47,7 +51,13 @@ export default function ResetPassword() {
         setExpiresAt(new Date(res.data.expires_at).getTime());
         setTokenStatus('valid');
       })
-      .catch(() => {
+      .catch((err) => {
+        const code = err.response?.data?.code || err.response?.data?.error;
+        if (code === 'TOKEN_USED' || code === 'token_used') {
+          setTokenReason('used');
+        } else {
+          setTokenReason('expired');
+        }
         setTokenStatus('expired');
       });
   }, [tokenFromUrl]);
@@ -57,6 +67,7 @@ export default function ResetPassword() {
   const tickCountdown = useCallback(() => {
     const remaining = Math.ceil((expiresAt - Date.now()) / 1000);
     if (remaining <= 0) {
+      setTokenReason('expired');
       setTokenStatus('expired');
       return;
     }

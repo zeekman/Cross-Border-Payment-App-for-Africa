@@ -71,7 +71,7 @@ services:
       "
     command: sh -c "npm run migrate && npm run dev"
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/health"]
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/health/live"]
       interval: 30s
       timeout: 10s
       retries: 3

@@ -30,6 +30,7 @@ const {
 } = require('../controllers/walletController');
 const { getStatus } = require('../services/horizonRateLimit');
 const isAdminOrOwner = require('../middleware/isAdminOrOwner');
+const deprecate = require('../middleware/deprecate');
 
 const validate = (req, res, next) => {
   const errors = validationResult(req);
@@ -61,12 +62,12 @@ router.get('/qr', getQRCode);
 
 /**
  * @swagger
- * /api/wallet/transactions:
+ * /api/v1/wallet/transactions:
  *   get:
  *     summary: "[REMOVED] Get wallet transactions"
  *     description: >
  *       **Removed** (sunset 2026-01-01). Always responds `410 Gone`.
- *       Use `GET /api/payments/history` instead.
+ *       Use `GET /api/v1/payments/history` instead.
  *     deprecated: true
  *     tags: [Wallet]
  *     security:
@@ -77,7 +78,11 @@ router.get('/qr', getQRCode);
  *       401:
  *         description: Unauthorized
  */
-router.get('/transactions', getWalletTransactions);
+router.get(
+  '/transactions',
+  deprecate({ sunset: '2026-01-01', successor: '/api/v1/payments/history', gone: true }),
+  getWalletTransactions,
+);
 
 router.post(
   '/export-key',
@@ -191,9 +196,9 @@ router.delete(
 );
 
 // Account data entries (manageData) — store arbitrary key-value pairs on the Stellar account
-// GET    /api/wallet/data-entries        — list all entries
-// POST   /api/wallet/data-entry          — set/update an entry { key, value (≤64 chars) }
-// DELETE /api/wallet/data-entry/:key     — delete an entry by key
+// GET    /api/v1/wallet/data-entries        — list all entries
+// POST   /api/v1/wallet/data-entry          — set/update an entry { key, value (≤64 chars) }
+// DELETE /api/v1/wallet/data-entry/:key     — delete an entry by key
 router.get('/data-entries', listDataEntries);
 router.post('/data-entry',
   [

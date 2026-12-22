@@ -13,12 +13,14 @@ const { withFallback } = require('./stellar');
 const cache = require('../utils/cache');
 const logger = require('../utils/logger');
 const { withLock } = require('../utils/distributedLock');
-const { priceOracleFetchTotal } = require('../utils/metrics');
+const { priceOracleFetchTotal, priceAgeSeconds, priceSourceInfo, priceOutlierRejectedTotal } = require('../utils/metrics');
 
 const num = (v, d) => (v !== undefined && v !== '' && !isNaN(Number(v)) ? Number(v) : d);
 const SDEX_REFRESH_SECS = num(process.env.SDEX_REFRESH_SECS, 60);
 const FIAT_RATES_REFRESH_SECS = num(process.env.FIAT_RATES_REFRESH_SECS, 3600);
 const PRICE_MAX_STALENESS_SECS = num(process.env.PRICE_MAX_STALENESS_SECS, 900);
+// #1655: hard ceiling for any rate used in fee calculation (seconds).
+const PRICE_MAX_AGE_SEC = num(process.env.PRICE_MAX_AGE_SEC, 300);
 const PRICE_MAX_SPREAD_PCT = num(process.env.PRICE_MAX_SPREAD_PCT, 5);
 const PRICE_MAX_JUMP_PCT = num(process.env.PRICE_MAX_JUMP_PCT, 20);
 const PRICE_MIN_DEPTH_USD = num(process.env.PRICE_MIN_DEPTH_USD, 1000);
@@ -94,9 +96,31 @@ function computeMidPrice(book, previous = null) {
   const spreadPct = (Math.abs(ask.price - bid.price) / mid) * 100;
   if (spreadPct > PRICE_MAX_SPREAD_PCT) throw new Error(`SDEX spread ${spreadPct.toFixed(2)}% exceeds limit`);
   if (previous && (Math.abs(mid - previous) / previous) * 100 > PRICE_MAX_JUMP_PCT) {
+    priceOutlierRejectedTotal.inc({ source: 'sdex' });
+    logger.warn('Price outlier rejected', { source: 'sdex', mid, previous });
     throw new Error('SDEX price moved beyond PRICE_MAX_JUMP_PCT; rejecting without second source');
   }
   return mid;
+}
+
+/**
+ * Secondary source: Stellar DEX mid-price for XLM/USDC via services/dex.js.
+ * Used as failover when the primary SDEX oracle is stale or unavailable.
+ */
+async function fetchDexMidPrice() {
+  const usdcIssuer = process.env.USDC_ISSUER;
+  if (!usdcIssuer) throw new Error('USDC_ISSUER is not configured');
+  try {
+    const { getOrderbook } = require('./dex');
+    const book = await getOrderbook('XLM', `USDC:${usdcIssuer}`, 10);
+    const mid = Number(book.midPrice);
+    if (!(mid > 0)) throw new Error('DEX orderbook returned no mid-price');
+    priceOracleFetchTotal.inc({ source: 'dex', status: 'success' });
+    return mid;
+  } catch (err) {
+    priceOracleFetchTotal.inc({ source: 'dex', status: 'error' });
+    throw err;
+  }
 }
 
 async function fetchSdexPrice() {
@@ -134,9 +158,9 @@ async function fetchFiatRates() {
 }
 
 async function refresh(kind, force = false) {
-  const [key, ttl, fetcher] = kind === 'sdex'
-    ? [SDEX_KEY, SDEX_REFRESH_SECS, fetchSdexPrice]
-    : [FIAT_KEY, FIAT_RATES_REFRESH_SECS, fetchFiatRates];
+  const [key, ttl, fetcher, source] = kind === 'sdex'
+    ? [SDEX_KEY, SDEX_REFRESH_SECS, fetchSdexPrice, 'sdex']
+    : [FIAT_KEY, FIAT_RATES_REFRESH_SECS, fetchFiatRates, 'fx'];
   return singleFlight(kind, async () => {
     if (!force) {
       const cached = await cache.get(key);
@@ -144,7 +168,7 @@ async function refresh(kind, force = false) {
     }
     let result = null;
     const acquired = await withLock(`lock:price:${kind}`, Math.max(ttl - 5, 5), async () => {
-      result = { value: await fetcher(), fetchedAt: Date.now() };
+      result = { value: await fetcher(), fetchedAt: Date.now(), source };
       // keep in Redis long enough to serve as stale fallback up to the limit
       await cache.set(key, result, ttl + PRICE_MAX_STALENESS_SECS);
     });

@@ -602,3 +602,90 @@ test('hides the fee panel when the amount is empty or zero', async () => {
     expect(screen.queryByTestId('fee-estimate')).not.toBeInTheDocument()
   );
 });
+
+// ── Issue #1683: Idempotency-Key on send variants + retry reuse ─────────────
+
+const SEND_VARIANTS = [
+  '/payments/send',
+  '/payments/send-path',
+  '/payments/send-strict-receive',
+];
+
+function getHeaderFromCall(call, headerName) {
+  const config = call[2] || {};
+  const headers = config.headers || {};
+  const key = Object.keys(headers).find(
+    (k) => k.toLowerCase() === headerName.toLowerCase()
+  );
+  return key ? headers[key] : undefined;
+}
+
+async function submitPaymentToPin() {
+  await userEvent.type(screen.getByPlaceholderText('G... Stellar address'), RECIPIENT);
+  await userEvent.type(screen.getByPlaceholderText('0.00'), '10');
+
+  fireEvent.submit(screen.getByRole('button', { name: /review payment/i }).closest('form'));
+  await screen.findByText('Confirm Transaction');
+
+  fireEvent.submit(screen.getByRole('button', { name: /confirm & send/i }).closest('form'));
+
+  const pinConfirmBtn = await screen.findByRole('button', { name: /enter pin verification/i });
+  fireEvent.click(pinConfirmBtn);
+}
+
+test.each(SEND_VARIANTS)(
+  'send variant %s includes an Idempotency-Key header',
+  async (variant) => {
+    api.post.mockImplementation((url) => {
+      if (url === variant) return Promise.resolve({ data: { success: true } });
+      return Promise.resolve({ data: {} });
+    });
+
+    renderComponent();
+    await submitPaymentToPin();
+
+    await waitFor(() => {
+      const call = api.post.mock.calls.find(([url]) => url === variant);
+      expect(call).toBeDefined();
+      expect(getHeaderFromCall(call, 'Idempotency-Key')).toBeTruthy();
+    });
+  }
+);
+
+test('retry after a network error reuses the same Idempotency-Key', async () => {
+  let attempt = 0;
+  api.post.mockImplementation((url) => {
+    if (url === '/payments/send') {
+      attempt += 1;
+      if (attempt === 1) return Promise.reject(new Error('Network Error'));
+      return Promise.resolve({ data: { success: true } });
+    }
+    return Promise.resolve({ data: {} });
+  });
+
+  renderComponent();
+  await submitPaymentToPin();
+
+  // First attempt fails with a network error
+  await waitFor(() => {
+    expect(api.post.mock.calls.filter(([url]) => url === '/payments/send')).toHaveLength(1);
+  });
+
+  // Retry the same submission
+  const retryBtn = await screen.findByRole('button', { name: /confirm & send|retry/i });
+  fireEvent.submit(retryBtn.closest('form') || retryBtn);
+
+  // If a PIN modal re-opens, confirm it again
+  const pinConfirmBtn = screen.queryByRole('button', { name: /enter pin verification/i });
+  if (pinConfirmBtn) fireEvent.click(pinConfirmBtn);
+
+  await waitFor(() => {
+    expect(api.post.mock.calls.filter(([url]) => url === '/payments/send')).toHaveLength(2);
+  });
+
+  const sendCalls = api.post.mock.calls.filter(([url]) => url === '/payments/send');
+  const firstKey = getHeaderFromCall(sendCalls[0], 'Idempotency-Key');
+  const secondKey = getHeaderFromCall(sendCalls[1], 'Idempotency-Key');
+  expect(firstKey).toBeTruthy();
+  expect(secondKey).toBe(firstKey);
+});
