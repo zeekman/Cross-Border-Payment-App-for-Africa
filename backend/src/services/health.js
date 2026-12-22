@@ -178,6 +178,33 @@ function checkRateLimiter() {
   return { status: degraded ? 'degraded' : 'healthy', backends };
 }
 
+/**
+ * Per-contract event indexer status (#1645). 'gap' means events fell outside the
+ * RPC retention window and the contract needs manual recovery (docs/runbooks/contract-indexer-gap.md).
+ */
+async function checkContractIndexer() {
+  try {
+    const { rows } = await withTimeout(
+      db.query(
+        'SELECT contract_id, indexer_status, last_indexed_ledger, last_update FROM contract_event_indexer_state ORDER BY contract_id'
+      ),
+      DB_TIMEOUT_MS
+    );
+    const contracts = {};
+    for (const row of rows) {
+      contracts[row.contract_id] = {
+        indexer_status: row.indexer_status,
+        last_indexed_ledger: Number(row.last_indexed_ledger),
+        last_update: row.last_update ? new Date(row.last_update).toISOString() : null,
+      };
+    }
+    const gapped = rows.some((row) => row.indexer_status === 'gap');
+    return { status: gapped ? 'degraded' : 'healthy', contracts };
+  } catch (err) {
+    return { status: 'unknown', contracts: {}, error: err.message };
+  }
+}
+
 async function checkShallowDatabase() {
   try {
     await withTimeout(db.query('SELECT 1'));
@@ -199,6 +226,8 @@ async function runHealthChecks() {
   const ok = dbOk && stellarOk;
   const poolStats = db.getPoolStats();
   const anchor = getAnchorHealth();
+  // Reported for /api/admin/health; does not change the liveness status above
+  const contract_indexer = await checkContractIndexer();
 
   return {
     status: ok ? 'ok' : 'degraded',
@@ -214,6 +243,7 @@ async function runHealthChecks() {
       status: anchor.circuitOpen ? 'down' : 'ok',
       consecutiveFailures: anchor.consecutiveFailures,
     },
+    contract_indexer,
   };
 }
 
@@ -240,6 +270,11 @@ async function runDeepHealthChecks() {
   }
   const staleJobs = Object.keys(jobs).filter((name) => jobs[name].stale);
 
+  // BE-036: surface which Horizon endpoint (primary/fallback) is currently
+  // active and how long the current fallback activation has lasted, so
+  // operators can see it directly in the deep health check output.
+  const horizonEndpoint = stellar.getHorizonEndpointStatus();
+  horizon.endpoint = horizonEndpoint;
   // BE-036: checkHorizon() is the single source of truth for which Horizon
   // endpoint (primary/fallback) is active and how long the current fallback
   // activation has lasted.

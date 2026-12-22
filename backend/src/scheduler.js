@@ -11,7 +11,7 @@ const {
   jobItemsProcessedTotal,
 } = require('./utils/metrics');
 const { processScheduledPayments } = require('./jobs/scheduledPaymentsJob');
-const { indexContractEvents } = require('./jobs/contractEventIndexer');
+const { indexAllContracts } = require('./jobs/contractEventIndexer');
 const { checkClaimableBalanceExpiry } = require('./jobs/checkClaimableBalanceExpiry');
 const { syncOfferEvents } = require('./jobs/syncOfferEvents');
 const { processRetryQueue } = require('./services/webpush');
@@ -168,7 +168,7 @@ function register(name, expr, fn, opts = {}) {
 function startScheduler() {
   startedAt = Date.now();
   register('scheduledPaymentsJob', PAYMENTS_CRON, processScheduledPayments, { lockTtlMs: 55 * 1000 });
-  register('contractEventIndexer', INDEXER_CRON, indexContractEvents);
+  register('contractEventIndexer', INDEXER_CRON, indexAllContracts);
   register('checkClaimableBalanceExpiry', EXPIRY_CRON, checkClaimableBalanceExpiry);
   register('syncOfferEvents', OFFER_SYNC_CRON, syncOfferEvents);
   register('pushRetryQueue', PUSH_RETRY_CRON, () => processRetryQueue(db), { lockTtlMs: 55 * 1000 });
