@@ -159,10 +159,16 @@ pub enum DataKey {
     MaxLockSecs,
     /// Pending admin rotation: (new_admin, eta)
     PendingAdmin,
+    /// Interest-rate changes as `(changed_at, rate_bps_before_change)`,
+    /// oldest first, so interest is accrued at the rate in force for each
+    /// period (see `set_interest_rate`).
+    InterestRateHistory,
 }
 
 const SECONDS_PER_YEAR: u64 = 31_536_000;
 const MAX_INTEREST_BPS: u32 = 2_000;
+/// Maximum number of interest-rate changes kept in `InterestRateHistory`.
+const MAX_RATE_HISTORY: u32 = 64;
 /// Maximum number of open vaults a single user may hold at once (SC-208).
 /// Every `deposit` opens a new vault, so this bounds the per-user vault list
 /// that `deposit`, `withdraw` and the emergency exits read and rewrite.
@@ -251,13 +257,12 @@ impl SavingsVaultContract {
     }
 
     /// Set the annual interest rate. Only admin may call this.
+    /// Capped at `MAX_INTEREST_BPS` (2000 bps, 20% APY).
+    ///
+    /// Pending interest is not repriced: every change is checkpointed in
+    /// `InterestRateHistory`, and accrual charges each period since a vault's
+    /// last accrual at the rate that was in force during that period.
     pub fn set_interest_rate(env: Env, admin: Address, rate_bps: u32) {
-        Self::update_interest_rate(env, admin, rate_bps);
-    }
-
-    /// Update the annual interest rate. Only admin may call this.
-    /// Capped at 2000 bps (20% APY).
-    pub fn update_interest_rate(env: Env, admin: Address, rate_bps: u32) {
         Self::bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env
@@ -276,6 +281,18 @@ impl SavingsVaultContract {
             .instance()
             .get(&DataKey::InterestRateBps)
             .unwrap_or(0u32);
+        let mut history: Vec<(u64, u32)> = env
+            .storage()
+            .instance()
+            .get(&DataKey::InterestRateHistory)
+            .unwrap_or_else(|| Vec::new(&env));
+        history.push_back((env.ledger().timestamp(), old_rate));
+        while history.len() > MAX_RATE_HISTORY {
+            history.pop_front();
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::InterestRateHistory, &history);
         env.storage().instance().set(&DataKey::InterestRateBps, &rate_bps);
         env.events().publish(
             (Symbol::new(&env, "InterestRateUpdated"),),
@@ -584,6 +601,29 @@ impl SavingsVaultContract {
             .unwrap_or(0)
     }
 
+    /// Sum of `rate_bps * seconds` over `[from, to)`, using the rate that was in
+    /// force during each sub-period according to `InterestRateHistory`.
+    fn rate_seconds(env: &Env, from: u64, to: u64, current_rate: u32) -> i128 {
+        let history: Vec<(u64, u32)> = env
+            .storage()
+            .instance()
+            .get(&DataKey::InterestRateHistory)
+            .unwrap_or_else(|| Vec::new(env));
+        let mut total: i128 = 0;
+        let mut cursor = from;
+        for (changed_at, rate_before) in history.iter() {
+            if changed_at <= cursor {
+                continue;
+            }
+            if changed_at >= to {
+                return total + rate_before as i128 * to.saturating_sub(cursor) as i128;
+            }
+            total += rate_before as i128 * (changed_at - cursor) as i128;
+            cursor = changed_at;
+        }
+        total + current_rate as i128 * to.saturating_sub(cursor) as i128
+    }
+
     fn accrue_interest_internal(env: &Env, vault: &mut Vault, require_rate: bool) -> i128 {
         let rate_bps: u32 = env
             .storage()
@@ -591,7 +631,8 @@ impl SavingsVaultContract {
             .get(&DataKey::InterestRateBps)
             .unwrap_or(0);
         let now = env.ledger().timestamp();
-        if rate_bps == 0 {
+        let rate_seconds = Self::rate_seconds(env, vault.last_accrue_time, now, rate_bps);
+        if rate_bps == 0 && rate_seconds == 0 {
             if require_rate {
                 panic_with_error!(env, Error::InterestRateNotSet);
             }
@@ -605,8 +646,7 @@ impl SavingsVaultContract {
         }
         let numerator = vault
             .balance
-            .checked_mul(rate_bps as i128)
-            .and_then(|v| v.checked_mul(elapsed as i128))
+            .checked_mul(rate_seconds)
             .expect("interest calculation overflow");
         let denominator = (10_000i128)
             .checked_mul(SECONDS_PER_YEAR as i128)
@@ -957,7 +997,7 @@ impl SavingsVaultContract {
     /// Inflows are gated by two independent kill switches, both of which must
     /// be clear for a deposit to succeed:
     /// - the governance `pause` flag (checked first, panics with
-    ///   `Contract is paused`), and
+    ///   `GovernanceError::ContractPaused`, #903), and
     /// - the emergency state machine (`announce_emergency` /
     ///   `activate_emergency`, checked by `assert_accepting_deposits`).
     ///
@@ -1199,11 +1239,7 @@ impl SavingsVaultContract {
     pub fn get_vaults(env: Env, user: Address, start: u32, limit: u32) -> Vec<(u32, Vault)> {
         let ids = Self::user_vault_ids(&env, &user);
         let mut out: Vec<(u32, Vault)> = Vec::new(&env);
-        let limit = if limit > MAX_VAULTS_PER_USER {
-            MAX_VAULTS_PER_USER
-        } else {
-            limit
-        };
+        let limit = afripay_types::clamp_limit(limit);
         let end = start.saturating_add(limit).min(ids.len());
         let mut i = start;
         while i < end {

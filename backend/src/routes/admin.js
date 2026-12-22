@@ -57,6 +57,11 @@ const {
   listHistory,
   previewFeeConfigChange,
 } = require('../controllers/feeConfigController');
+const {
+  listReferralReviews,
+  approveReferralReview,
+  rejectReferralReview,
+} = require('../controllers/referralReviewController');
 
 const validate = (req, res, next) => {
   const errors = validationResult(req);
@@ -696,6 +701,41 @@ router.post(
   [supportTicketId, body('body').trim().notEmpty().isLength({ max: 5000 })],
   validate,
   adminAddMessage
+);
+
+// ---------------------------------------------------------------------------
+// Referral Fraud Review Queue (#1680)
+// ---------------------------------------------------------------------------
+router.get(
+  '/referrals/reviews',
+  [
+    require('express-validator').query('limit').optional().isInt({ min: 1, max: 200 }),
+    require('express-validator').query('offset').optional().isInt({ min: 0 }),
+  ],
+  validate,
+  listReferralReviews
+);
+
+router.post(
+  '/referrals/reviews/:id/approve',
+  adminLimiter,
+  [param('id').isUUID().withMessage('id must be a valid UUID')],
+  validate,
+  approveReferralReview
+);
+
+router.post(
+  '/referrals/reviews/:id/reject',
+  adminLimiter,
+  [
+    param('id').isUUID().withMessage('id must be a valid UUID'),
+    body('reason')
+      .isString().withMessage('reason is required')
+      .trim()
+      .isLength({ min: 1, max: 500 }).withMessage('reason must be 1-500 characters'),
+  ],
+  validate,
+  rejectReferralReview
 );
 
 module.exports = router;

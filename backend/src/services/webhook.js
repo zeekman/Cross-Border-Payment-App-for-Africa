@@ -1,27 +1,21 @@
 'use strict';
 
+const crypto = require('crypto');
 const https = require('https');
 const { isValidEvent } = require('./webhookEvents');
 const db = require('../db');
-const { sign, buildSignatureHeader } = require('../utils/webhookSignature');
+const { sign, buildSignatureHeader, buildHeader } = require('../utils/webhookSignature');
 const { validateOutboundUrl } = require('../utils/ssrf');
 const { decryptSecret } = require('../utils/symmetricEncryption');
 const logger = require('../utils/logger');
 
-const webhookSignature = require('../utils/webhookSignature');
-
 const MAX_ATTEMPTS = 3;
 const WEBHOOK_TIMEOUT_MS = parseInt(process.env.WEBHOOK_TIMEOUT_MS || '10000', 10);
+/** Bytes of each response body kept in the delivery log. */
+const RESPONSE_BODY_LIMIT = 1024;
 
 /**
  * Perform a single HTTPS POST with the AfriPay webhook signature header.
- *
- * @param {string} url       - Fully-qualified HTTPS URL
- * @param {string} body      - JSON-serialised payload string
- * @param {string} signature - X-AfriPay-Signature-256 header value (see buildSignatureHeader)
- * @param {import('https').Agent|undefined} agent - DNS-pinned agent (SSRF protection)
- * @returns {Promise<number>} Resolves with the HTTP status code on 2xx
- */
 async function isPublicHttpsUrl(url) {
   let parsed;
   try {
@@ -54,21 +48,40 @@ async function isPublicHttpsUrl(url) {
   return true;
 }
 
-function sign(secret, payload) {
-  return crypto.createHmac('sha256', secret).update(payload).digest('hex');
+/**
+ * v2 signature headers for one delivery attempt. `timestamp` is the same value
+ * that is signed, so a verifier can recompute the HMAC over "<timestamp>.<body>".
+ */
+function signedHeaders(secrets, body, timestamp, { eventId, deliveryId } = {}) {
+  const headers = {
+    'X-AfriPay-Timestamp': String(timestamp),
+    'X-AfriPay-Signature-v2': buildHeader(secrets, timestamp, body),
+  };
+  if (eventId) headers['X-AfriPay-Event-Id'] = String(eventId);
+  if (deliveryId) headers['X-AfriPay-Delivery-Id'] = String(deliveryId);
+  return headers;
 }
 
-function httpsPost(url, body, signature, meta = {}) {
-function httpsPost(url, body, signature, agent) {
+/**
+ * Perform a single HTTPS POST with the AfriPay webhook signature headers.
+ *
+ * @param {string} url       - Fully-qualified HTTPS URL
+ * @param {string} body      - JSON-serialised payload string
+ * @param {string} signature - X-AfriPay-Signature-256 header value (see buildSignatureHeader)
+ * @param {object} [options]
+ * @param {import('https').Agent} [options.agent] - DNS-pinned agent (SSRF protection)
+ * @param {object} [options.headers] - Extra request headers
+ * @returns {Promise<{statusCode: number, responseBody: string}>} Resolves on 2xx. Otherwise
+ *   rejects with an Error that carries `statusCode` and `responseBody` when a response arrived.
+ */
+function httpsPost(url, body, signature, { agent, headers = {} } = {}) {
+ * @param {import('https').Agent|undefined} agent - DNS-pinned agent (SSRF protection)
+ * @param {object} [extraHeaders] - Extra headers, e.g. from signedHeaders()
+ * @returns {Promise<number>} Resolves with the HTTP status code on 2xx
+ */
+function httpsPost(url, body, signature, agent, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
-    const extraHeaders = {};
-    if (meta.eventId) extraHeaders['X-AfriPay-Event-Id'] = meta.eventId;
-    if (meta.deliveryId) extraHeaders['X-AfriPay-Delivery-Id'] = String(meta.deliveryId);
-    if (meta.timestamp) {
-      extraHeaders['X-AfriPay-Timestamp'] = String(meta.timestamp);
-      extraHeaders['X-AfriPay-Signature-v2'] = webhookSignature.buildHeader(meta.secret, meta.timestamp, body);
-    }
     const options = {
       hostname: parsed.hostname,
       port: parsed.port || 443,
@@ -77,30 +90,47 @@ function httpsPost(url, body, signature, agent) {
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(body),
+        'X-AfriPay-Signature-256': signature,
+        ...headers,
         // Deprecated: body-only signature, kept for one deprecation cycle
-        'X-AfriPay-Signature-256': `sha256=${signature}`,
+        'X-AfriPay-Signature-256': signature,
         ...extraHeaders,
       },
       timeout: WEBHOOK_TIMEOUT_MS,
-        'X-AfriPay-Signature-256': signature,
-      },
       // Use the DNS-pinned agent from SSRF validation to prevent DNS rebinding
       ...(agent && { agent }),
     };
+
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+
     const req = https.request(options, (res) => {
-      res.resume();
-      // Block redirects to prevent DNS rebinding via 3xx responses
-      if (res.statusCode >= 300 && res.statusCode < 400) {
-        return reject(
-          new Error(`Redirect blocked (HTTP ${res.statusCode}) — follow redirects is disabled for security`)
-        );
-      }
-      res.statusCode >= 200 && res.statusCode < 300
-        ? resolve(res.statusCode)
-        : reject(new Error(`HTTP ${res.statusCode}`));
+      let responseBody = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        if (responseBody.length < RESPONSE_BODY_LIMIT) responseBody += chunk;
+      });
+      res.on('error', (err) => settle(reject, err));
+      res.on('end', () => {
+        const { statusCode } = res;
+        const captured = responseBody.slice(0, RESPONSE_BODY_LIMIT);
+        if (statusCode >= 200 && statusCode < 300) return settle(resolve, { statusCode, responseBody: captured });
+        // Block redirects to prevent DNS rebinding via 3xx responses
+        const reason = statusCode >= 300 && statusCode < 400
+          ? `Redirect blocked (HTTP ${statusCode}) — follow redirects is disabled for security`
+          : `HTTP ${statusCode}`;
+        const err = new Error(reason);
+        err.statusCode = statusCode;
+        err.responseBody = captured;
+        settle(reject, err);
+      });
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
+    req.on('error', (err) => settle(reject, err));
     req.write(body);
     req.end();
   });
@@ -116,12 +146,12 @@ async function createDeliveryLog(webhookId, eventType, targetUrl, attempt, maxAt
   return rows[0].id;
 }
 
-async function updateDeliveryLog(deliveryId, status, statusCode, responseTimeMs, errorMessage) {
+async function updateDeliveryLog(deliveryId, status, statusCode, responseTimeMs, errorMessage, responseBody) {
   await db.query(
     `UPDATE webhook_deliveries
-     SET status = $1, status_code = $2, response_time_ms = $3, error_message = $4, completed_at = NOW()
-     WHERE id = $5`,
-    [status, statusCode || null, responseTimeMs || null, errorMessage || null, deliveryId]
+     SET status = $1, status_code = $2, response_time_ms = $3, error_message = $4, response_body = $5, completed_at = NOW()
+     WHERE id = $6`,
+    [status, statusCode || null, responseTimeMs || null, errorMessage || null, responseBody || null, deliveryId]
   );
 }
 
@@ -174,8 +204,12 @@ class DeliveryError extends Error {
  *
  * `row` is the webhooks row loaded at send time. The decrypted secret is read here
  * and never stored in the job payload or kept in a scheduled closure.
+ *
+ * With `redelivery` the request is marked X-AfriPay-Redelivery and carries a fresh
+ * X-AfriPay-Timestamp and X-AfriPay-Signature-v2 (signed over that timestamp and the
+ * body). The body, and so the event id, is the original payload.
  */
-async function attemptDelivery(row, payload, attempt, maxAttempts) {
+async function attemptDelivery(row, payload, attempt, maxAttempts, { redelivery = false } = {}) {
   const url = row.url;
   const ssrfCheck = await validateOutboundUrl(url);
   if (!ssrfCheck.valid) {
@@ -186,17 +220,32 @@ async function attemptDelivery(row, payload, attempt, maxAttempts) {
   }
 
   const body = JSON.stringify(payload);
-  const signature = buildSignatureHeader(activeSecrets(row), body);
+  const secrets = activeSecrets(row);
+  const signature = buildSignatureHeader(secrets, body);
+  const headers = {};
+  if (redelivery) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    headers['X-AfriPay-Redelivery'] = 'true';
+    headers['X-AfriPay-Timestamp'] = String(timestamp);
+    headers['X-AfriPay-Signature-v2'] = webhookSignature.buildHeader(secrets, timestamp, body);
+  }
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = buildSignatureHeader(secrets, body);
   const deliveryId = await safeCreateDeliveryLog(row.id, payload.event, url, attempt, maxAttempts, payload);
   const start = Date.now();
 
   try {
-    const statusCode = await httpsPost(url, body, signature, ssrfCheck.agent);
+    const { statusCode, responseBody } = await httpsPost(url, body, signature, {
+      agent: ssrfCheck.agent,
+      headers,
+    });
+    await safeUpdateDeliveryLog(deliveryId, 'delivered', statusCode, Date.now() - start, null, responseBody);
+    const statusCode = await httpsPost(url, body, signature, ssrfCheck.agent, signedHeaders(secrets, body, timestamp, { eventId: payload.id, deliveryId }));
     await safeUpdateDeliveryLog(deliveryId, 'delivered', statusCode, Date.now() - start, null);
     return { statusCode };
   } catch (err) {
     const errMessage = err.message.includes('Error:') ? err.message.replace(/^Error:\s*/, '') : err.message;
-    await safeUpdateDeliveryLog(deliveryId, 'failed', null, Date.now() - start, errMessage);
+    await safeUpdateDeliveryLog(deliveryId, 'failed', err.statusCode, Date.now() - start, errMessage, err.responseBody);
     throw new DeliveryError(errMessage);
   }
 }
@@ -232,30 +281,34 @@ async function deliverWithRetry(webhookId, url, secrets, payload, attempt = 0) {
   }
   if (!payload.id) payload = { ...payload, id: crypto.randomUUID() };
 
+  const secretList = Array.isArray(secrets) ? secrets : [secrets];
   const body = JSON.stringify(payload);
-  const signature = buildSignatureHeader(Array.isArray(secrets) ? secrets : [secrets], body);
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = buildSignatureHeader(secretList, body);
   const deliveryId = await safeCreateDeliveryLog(webhookId, payload.event, url, attempt + 1, MAX_ATTEMPTS, payload);
   const start = Date.now();
 
   try {
-    const statusCode = await httpsPost(url, body, signature, {
-      eventId: payload.id,
-      deliveryId: deliveryId || crypto.randomUUID(),
-      timestamp: Math.floor(Date.now() / 1000),
-      secret,
-    });
-    const responseTime = Date.now() - start;
-    await updateDeliveryLog(deliveryId, 'delivered', statusCode, responseTime, null);
-    const statusCode = await httpsPost(url, body, signature, ssrfCheck.agent);
+    const { statusCode, responseBody } = await httpsPost(url, body, signature, { agent: ssrfCheck.agent });
+    await safeUpdateDeliveryLog(deliveryId, 'delivered', statusCode, Date.now() - start, null, responseBody);
+    const statusCode = await httpsPost(
+      url,
+      body,
+      signature,
+      ssrfCheck.agent,
+      signedHeaders(secretList, body, timestamp, {
+        eventId: payload.id,
+        deliveryId: deliveryId || crypto.randomUUID(),
+      })
+    );
     await safeUpdateDeliveryLog(deliveryId, 'delivered', statusCode, Date.now() - start, null);
   } catch (err) {
     const errMessage = err.message.includes('Error:')
       ? err.message.replace(/^Error:\s*/, '')
       : err.message;
-    await safeUpdateDeliveryLog(deliveryId, 'failed', null, Date.now() - start, errMessage);
+    await safeUpdateDeliveryLog(deliveryId, 'failed', err.statusCode, Date.now() - start, errMessage, err.responseBody);
 
     if (attempt < MAX_ATTEMPTS - 1) {
-      await updateDeliveryLog(deliveryId, 'failed', statusCode, responseTime, err.message);
       const delay = Math.pow(2, attempt) * 1000;
       // Transient failure — log a warning and schedule a retry
       logger.warn('Webhook delivery failed, retrying', {
@@ -264,7 +317,6 @@ async function deliverWithRetry(webhookId, url, secrets, payload, attempt = 0) {
         maxAttempts: MAX_ATTEMPTS,
         error: errMessage,
       });
-      const delay = Math.pow(2, attempt) * 1000;
       setTimeout(() => deliverWithRetry(webhookId, url, secrets, payload, attempt + 1), delay);
     } else {
       // Final attempt failed — log an error and give up
@@ -301,10 +353,33 @@ async function retryDelivery(deliveryId) {
     // A disabled endpoint's jobs are skipped by the worker, so say so instead of
     // reporting a retry that will never be sent.
     if (row.active === false) throw new Error('Webhook endpoint is disabled. Re-enable it before retrying.');
-    await queue.enqueueDelivery({ webhookId: row.webhook_id, userId: row.user_id, payload });
+    await queue.enqueueDelivery({ webhookId: row.webhook_id, userId: row.user_id, payload, redelivery: true });
     return;
   }
   await deliverWithRetry(row.webhook_id, row.url, activeSecrets(row), payload);
+}
+
+/**
+ * Re-enqueue failed deliveries for one endpoint (manual redelivery, BE-1646). Each job
+ * carries the stored payload, so the event id does not change; the worker signs it afresh
+ * and marks it X-AfriPay-Redelivery. The durable queue must be running.
+ *
+ * @param {{id: string, user_id: string}} webhook
+ * @param {Array<{id: string, event_type: string, payload: object|string}>} deliveries
+ * @returns {Promise<number>} Number of jobs enqueued
+ */
+async function enqueueRedeliveries(webhook, deliveries) {
+  const queue = getDeliveryQueue();
+  if (!queue) throw new Error('Webhook queue is not running');
+  await Promise.all(
+    deliveries.map((d) => {
+      const stored = typeof d.payload === 'string' ? JSON.parse(d.payload) : d.payload || {};
+      // Legacy rows may predate the event id; the delivery id is then stable across redeliveries.
+      const payload = { ...stored, id: stored.id || d.id, event: d.event_type };
+      return queue.enqueueDelivery({ webhookId: webhook.id, userId: webhook.user_id, payload, redelivery: true });
+    })
+  );
+  return deliveries.length;
 }
 
 /** The durable queue module when it is running, else null (legacy in-process delivery). */
@@ -318,6 +393,9 @@ function getDeliveryQueue() {
  *
  * Wraps each delivery in a fire-and-forget pattern: errors are logged but never
  * propagate to the caller so a bad subscriber never disrupts the payment flow.
+ *
+ * The payload carries a stable event id (`id`), the same on every retry and redelivery,
+ * so receivers can de-duplicate.
  *
  * @param {string} event  - Event name, e.g. "payment.sent"
  * @param {string} userId - Owner of the event; only that user's webhooks receive it
@@ -338,6 +416,7 @@ async function deliver(event, userId, data) {
   if (!rows.length) return;
 
   const payload = {
+    id: crypto.randomUUID(),
     event,
     data,
     timestamp: Date.now(),
@@ -362,15 +441,6 @@ async function deliver(event, userId, data) {
       await deliverWithRetry(wh.id || null, wh.url, activeSecrets(wh), payload);
     })
   );
-  const timestamp = Math.floor(Date.now() / 1000);
-  const payload = { id: crypto.randomUUID(), timestamp, event, data };
-  await Promise.all(rows.map((wh) => {
-    const plainSecret = decryptSecret(wh.secret);
-    return deliverWithRetry(wh.id, wh.url, plainSecret, payload);
-  }));
-}
-
-module.exports = { deliver, sign, retryDelivery, httpsPost, MAX_ATTEMPTS, WEBHOOK_TIMEOUT_MS };
 }
 
 module.exports = {
@@ -379,6 +449,9 @@ module.exports = {
   attemptDelivery,
   DeliveryError,
   retryDelivery,
+  enqueueRedeliveries,
+  httpsPost,
   sign,
   MAX_ATTEMPTS,
+  WEBHOOK_TIMEOUT_MS,
 };

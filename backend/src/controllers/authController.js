@@ -6,7 +6,8 @@ const { createWallet, encryptPrivateKey, addTrustline } = require('../services/s
 const audit = require('../services/audit');
 const logger = require('../utils/logger');
 const { hashPIN, comparePIN, validatePIN, checkPINStrength } = require('../services/pin');
-const { sendVerificationEmail, sendPasswordResetEmail, sendBackupCodeWarningEmail, sendEmailChangeRequestedNotice } = require('../services/email');
+const { sendVerificationEmail, sendPasswordResetEmail, sendBackupCodeWarningEmail, sendEmailChangeRequestedNotice, sendPasswordResetNotificationEmail } = require('../services/email');
+const { validatePassword, checkBreachedPassword } = require('../utils/passwordPolicy');
 const { generateSecret, verifyToken, getTokenCounter, generateBackupCodes, useBackupCode, hashBackupCode, verifyBackupCode } = require('../services/twofa');
 const {
   COOKIE_NAME,
@@ -39,7 +40,10 @@ const { recordSession, invalidateOtherSessions, revokeAllUserSessions } = requir
 const { disconnectJti, disconnectUser } = require('../services/socketRegistry');
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours — email verification tokens
-const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000; // 30 minutes — password reset tokens
+// Minimum time the forgot-password response takes, so existing and
+// non-existing emails are indistinguishable by timing.
+const FORGOT_PASSWORD_MIN_RESPONSE_MS = 150;
 const PHONE_OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const PHONE_OTP_MAX_ATTEMPTS = 5;
 const PHONE_OTP_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -122,24 +126,6 @@ function generatePhoneOTP(userId) {
 // Send log for the per-phone daily cap across accounts (BE-195).
 function recordPhoneOtpSend(userId, phone) {
   return db.query('INSERT INTO phone_otp_sends (user_id, phone) VALUES ($1, $2)', [userId, phone]);
-}
-
-const TRUSTLINE_RETRY_DELAYS_MS = [30_000, 120_000, 300_000]; // 30s, 2m, 5m
-
-function scheduleTrustlineRetry({ publicKey, encryptedSecretKey, userId }, attempt = 0) {
-  if (attempt >= TRUSTLINE_RETRY_DELAYS_MS.length) {
-    logger.warn('USDC trustline retry exhausted', { userId });
-    return;
-  }
-  setTimeout(async () => {
-    try {
-      await addTrustline({ publicKey, encryptedSecretKey, asset: 'USDC' });
-      logger.info('USDC trustline retry succeeded', { userId, attempt });
-    } catch (e) {
-      logger.warn('USDC trustline retry failed', { userId, attempt, error: e.message });
-      scheduleTrustlineRetry({ publicKey, encryptedSecretKey, userId }, attempt + 1);
-    }
-  }, TRUSTLINE_RETRY_DELAYS_MS[attempt]);
 }
 
 /** Strip HTML tags and limit length for safe storage */
@@ -1187,29 +1173,43 @@ async function refresh(req, res, next) {
 async function forgotPassword(req, res, next) {
   try {
     const email = req.body.email;
-    const found = await db.query('SELECT id FROM users WHERE email = $1', [email]);
+    const startedAt = Date.now();
+    const found = await db.query('SELECT id, phone FROM users WHERE email = $1', [email]);
 
-    // Respond immediately regardless of whether the email exists.
-    // All DB writes and email sending happen asynchronously after the response,
-    // so both code paths return at the same time (no timing-based enumeration).
-    res.status(200).json(FORGOT_PASSWORD_MESSAGE);
+    // Always return the same body and take at least the same amount of time,
+    // whether or not the account exists (no enumeration via body or timing).
+    const respond = () => {
+      const elapsed = Date.now() - startedAt;
+      const delay = Math.max(0, FORGOT_PASSWORD_MIN_RESPONSE_MS - elapsed);
+      setTimeout(() => res.status(200).json(FORGOT_PASSWORD_MESSAGE), delay);
+    };
 
-    if (found.rows.length === 0) return;
+    if (found.rows.length === 0) {
+      respond();
+      return;
+    }
 
-    const userId = found.rows[0].id;
+    const { id: userId, phone } = found.rows[0];
     const raw = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(raw).digest('hex');
     const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
 
-    // Fire-and-forget: errors are swallowed to avoid leaking info via error responses
+    // Invalidate any previously issued unused tokens before storing the new hash.
+    // Only the SHA-256 hash is persisted — the raw token never touches the DB.
+    await db.query('DELETE FROM password_reset_tokens WHERE user_id = $1 AND used_at IS NULL', [userId]);
+    await db.query(
+      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
+      [userId, tokenHash, expiresAt]
+    );
+
+    audit.log(userId, 'password_reset_requested', req.ip, req.headers['user-agent']);
+
+    // Email delivery happens in the background so it cannot skew response timing.
     Promise.resolve()
-      .then(() => db.query('DELETE FROM password_reset_tokens WHERE user_id = $1 AND used_at IS NULL', [userId]))
-      .then(() => db.query(
-        `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
-        [userId, tokenHash, expiresAt]
-      ))
       .then(() => sendPasswordResetEmail(email, raw))
-      .catch((err) => logger.warn('forgotPassword background task failed', { error: err.message }));
+      .catch((err) => logger.warn('forgotPassword email task failed', { error: err.message }));
+
+    respond();
   } catch (err) {
     next(err);
   }
@@ -1222,31 +1222,76 @@ async function resetPassword(req, res, next) {
       return res.status(400).json({ error: 'Reset token is required' });
     }
 
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const found = await db.query(
-      `SELECT id, user_id FROM password_reset_tokens
-       WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()`,
-      [tokenHash]
-    );
-
-    if (found.rows.length === 0) {
-      return res.status(400).json({ error: 'Invalid or expired reset token' });
+    // Validate the new password against the shared policy (including breached
+    // password checks when configured) before consuming the token.
+    const policy = validatePassword(password);
+    if (!policy.valid) {
+      return res.status(400).json({
+        error: policy.errors?.[0] || 'Password does not meet policy requirements',
+        code: 'WEAK_PASSWORD',
+        errors: policy.errors,
+      });
+    }
+    const breached = await checkBreachedPassword(password);
+    if (breached) {
+      return res.status(400).json({
+        error: 'This password has appeared in a data breach. Please choose a different one.',
+        code: 'BREACHED_PASSWORD',
+      });
     }
 
-    const { user_id: userId } = found.rows[0];
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const passwordHash = await bcrypt.hash(password, 12);
 
-    // Acquire a dedicated client so the three writes are atomic — if any step
-    // fails, ROLLBACK undoes all prior changes within this transaction.
+    let userId = null;
+    let userEmail = null;
+    let userPhone = null;
+
+    // Acquire a dedicated client so token consumption, password update and
+    // session revocation are atomic. The token row is claimed with a
+    // conditional UPDATE so a token can only ever be used once.
     const client = await db.pool.connect();
     try {
       await client.query('BEGIN');
+
+      const claimed = await client.query(
+        `UPDATE password_reset_tokens
+         SET used_at = NOW()
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+         RETURNING user_id`,
+        [tokenHash]
+      );
+
+      if (claimed.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Invalid or expired reset token' });
+      }
+
+      userId = claimed.rows[0].user_id;
+
+      const userRow = await client.query('SELECT email, phone FROM users WHERE id = $1', [userId]);
+      userEmail = userRow.rows[0]?.email || null;
+      userPhone = userRow.rows[0]?.phone || null;
+
       await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [passwordHash, userId]);
+
+      // Invalidate every other outstanding reset token for this user.
       await client.query(
         `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`,
         [userId]
       );
+
+      // Revoke all refresh-token families for the user.
       await client.query('DELETE FROM refresh_tokens WHERE user_id = $1', [userId]);
+
+      // Revoke all session families (sessions.family_id) so existing access
+      // tokens and WebAuthn-bound sessions can no longer be used.
+      await client.query(
+        `UPDATE sessions SET revoked = TRUE, revoked_at = COALESCE(revoked_at, NOW())
+         WHERE user_id = $1 AND revoked = FALSE`,
+        [userId]
+      );
+
       await client.query('COMMIT');
     } catch (clientErr) {
       await client.query('ROLLBACK').catch(() => {});
@@ -1256,8 +1301,32 @@ async function resetPassword(req, res, next) {
     }
 
     disconnectUser(userId);
-    audit.log(userId, 'password_change', req.ip, req.headers['user-agent']);
+    res.clearCookie(COOKIE_NAME, { ...COOKIE_OPTIONS, maxAge: undefined });
+
+    audit.log(userId, 'password_change', req.ip, req.headers['user-agent'], { via: 'password_reset' });
     audit.log(userId, 'password_reset_sessions_invalidated', req.ip, req.headers['user-agent']);
+
+    // Notify the user on every configured channel that a reset happened.
+    if (userEmail) {
+      Promise.resolve()
+        .then(() => sendPasswordResetNotificationEmail(userEmail, req.ip, req.headers['user-agent']))
+        .catch((err) => logger.warn('password reset notification email failed', { error: err.message }));
+    }
+    if (userPhone) {
+      Promise.resolve()
+        .then(() => sendOTP(userPhone, 'Your password was reset. If this was not you, contact support immediately.'))
+        .catch((err) => logger.warn('password reset notification SMS failed', { error: err.message }));
+    }
+    Promise.resolve()
+      .then(() => {
+        const { sendPushToUser } = require('../services/webPush');
+        return sendPushToUser(userId, {
+          title: 'Password reset',
+          body: 'Your password was just reset. If this was not you, contact support immediately.',
+        });
+      })
+      .catch((err) => logger.warn('password reset notification push failed', { error: err.message }));
+
     res.json({ message: 'Password has been reset. You can now log in.' });
   } catch (err) {
     next(err);

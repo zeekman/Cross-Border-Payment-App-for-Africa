@@ -25,6 +25,22 @@
 
 use soroban_sdk::{contractclient, contracttype, Address, Env};
 
+/// Maximum number of items any paginated list getter returns per call.
+///
+/// Every list getter takes `start: u32, limit: u32`. `start` is a 0-based
+/// offset into the underlying list (not a cursor); `limit` is clamped to
+/// `MAX_PAGE_SIZE`. A `start` at or past the end returns an empty `Vec`.
+pub const MAX_PAGE_SIZE: u32 = 100;
+
+/// Clamp a caller-supplied `limit` to [`MAX_PAGE_SIZE`].
+pub fn clamp_limit(limit: u32) -> u32 {
+    if limit > MAX_PAGE_SIZE {
+        MAX_PAGE_SIZE
+    } else {
+        limit
+    }
+}
+
 // ── Shared types ──────────────────────────────────────────────────────────────
 
 /// KYC verification tier. Encoded as its `u32` discriminant. The discriminants
