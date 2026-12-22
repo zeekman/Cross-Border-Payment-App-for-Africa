@@ -249,6 +249,15 @@ jobs:
         cd backend
         node scripts/check-syntax.js
 
+    # Loads src/app.js and every src/ module with external clients mocked, so a
+    # module that throws on require or a missing mount point fails here first.
+    - name: Boot smoke test (backend, required)
+      if: matrix.component == 'backend'
+      run: |
+        cd backend
+        npx jest --runInBand src/__tests__/boot.smoke.test.js
+
+    - name: Lint (backend)
     # Blocking subset: duplicate declarations and unreachable code (the BE-191 /
     # Issues 36-44 failure class). Uses its own config so pre-existing airbnb debt
     # cannot turn this step red.
