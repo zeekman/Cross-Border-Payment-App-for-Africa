@@ -10,7 +10,7 @@ const { tracingMiddleware } = require('./utils/tracing');
 const { isSorobanError, toApiError } = require('./utils/sorobanErrors');
 const metricsMiddleware = require('./middleware/metricsMiddleware');
 const errorHandler = require('./middleware/errorHandler');
-const { registry } = require('./utils/metrics');
+const { registry, deprecatedEndpointRequestsTotal } = require('./utils/metrics');
 const rateLimit = require('express-rate-limit');
 
 const { getHealth: getLedgerHealth } = require('./services/ledgerListener');
@@ -188,6 +188,25 @@ apiRouter.use(['/wallet', '/payments'], (req, res, next) => {
 // Deprecated alias for /api/contacts (BE-188) — same router and middleware stack.
 // It lives under /wallet, so it gets the same geo-restriction (BE-192).
 const CONTACTS_SUNSET = 'Wed, 31 Mar 2027 00:00:00 GMT';
+const CONTACTS_ALIAS_ROUTE = '/api/wallet/contacts';
+app.use(CONTACTS_ALIAS_ROUTE, (req, res, next) => {
+  // Counted before geo-restriction so every alias hit is visible, including denials.
+  deprecatedEndpointRequestsTotal.inc({ route: CONTACTS_ALIAS_ROUTE });
+  next();
+}, geoRestriction, (req, res, next) => {
+  res.set('Deprecation', 'true');
+  res.set('Sunset', CONTACTS_SUNSET);
+  res.set('Link', '</api/contacts>; rel="successor-version"');
+  // Driven by the clock: once the sunset date has passed, the alias is gone (410) with no deploy needed.
+  if (Date.now() >= Date.parse(CONTACTS_SUNSET)) {
+    return res.status(410).json({
+      error: 'Gone',
+      message: 'This endpoint has been removed. Use /api/contacts instead.',
+      successor: '/api/contacts',
+    });
+  }
+  next();
+}, contactsRoutes);
 apiRouter.use('/wallet/contacts', geoRestriction, deprecate({
   sunset: CONTACTS_SUNSET,
   successor: '/api/contacts',

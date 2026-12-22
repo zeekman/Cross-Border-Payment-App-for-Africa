@@ -324,6 +324,15 @@ jobs:
         cd frontend
         npm run check:i18n
 
+    # #1644: the /api/wallet/contacts alias is deprecated; frontend must call /api/contacts.
+    - name: Forbid deprecated /wallet/contacts alias in frontend (required)
+      if: matrix.component == 'frontend'
+      run: |
+        if grep -rn "/wallet/contacts" frontend/src; then
+          echo "Frontend must use /contacts, not the deprecated /wallet/contacts alias" >&2
+          exit 1
+        fi
+
     - name: Lint style (frontend)
       if: matrix.component == 'frontend'
       # continue-on-error: repo has pre-existing lint debt (~800 violations);

@@ -330,6 +330,14 @@ const fraudRuleErrorsTotal = new client.Counter({
   registers: [registry],
 });
 
+// Usage of deprecated endpoint aliases (e.g. /api/wallet/contacts) so sunsets can be enforced on data.
+const deprecatedEndpointRequestsTotal = new client.Counter({
+  name: 'deprecated_endpoint_requests_total',
+  help: 'Total requests served by a deprecated endpoint alias, labelled by route',
+  labelNames: ['route'],
+  registers: [registry],
+});
+
 // BE-172: shared Redis connection readiness (dropped by a bad merge).
 const redisUp = new client.Gauge({
   name: 'redis_up',
@@ -422,6 +430,7 @@ module.exports = {
   jobIntervalSeconds,
   jobItemsProcessedTotal,
   fraudRuleErrorsTotal,
+  deprecatedEndpointRequestsTotal,
   outboxLagSeconds,
   outboxPendingEvents,
   outboxDispatchTotal,
