@@ -288,6 +288,14 @@ jobs:
         cd backend
         node scripts/check-duplicate-routes.js
 
+    # BE-233: every frontend api.* call must be documented in the OpenAPI spec.
+    # Needs backend deps (npm ci above) because it loads the spec module.
+    - name: Check frontend API calls are documented in the OpenAPI spec (backend)
+      if: matrix.component == 'backend'
+      run: |
+        cd backend
+        node ../scripts/check-frontend-endpoints.js
+
     - name: Check for duplicate migration prefixes (backend)
       if: matrix.component == 'backend'
       run: |

@@ -49,7 +49,6 @@ const ipAllowlist = require('./middleware/ipAllowlist');
 const geoRestriction = require('./middleware/geoRestriction');
 const deprecate = require('./middleware/deprecate');
 
-const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
 const paymentSendValidators = require('./validators/paymentSendValidators');
 const paymentRequestValidators = require('./validators/paymentRequestValidators');
@@ -302,6 +301,8 @@ app.use('/api/sep10', sep10Routes);
 app.use('/api/sep31', geoRestriction, sep31Routes);
 app.use('/', stellarTomlRoutes);
 
+// Swagger API Documentation (spec built in utils/openApiSpec.js)
+const specs = require('./utils/openApiSpec');
 // Swagger API Documentation
 const swaggerOptions = {
   definition: {
@@ -383,7 +384,6 @@ app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(specs));
  *   get:
  *     summary: Public liveness probe
  *     description: Returns the overall status and pool utilization. Use /health/deep for full diagnostics.
- *     description: Returns the overall status and pool utilization. Use /api/admin/health for full diagnostics.
  *     tags: [Health]
  *     responses:
  *       200:
