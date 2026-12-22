@@ -13,6 +13,10 @@
 //! were used before this crate existed (`ContractVersion`, `PendingUpgrade`,
 //! `Paused`). The encoding is verified by unit tests so that already-deployed
 //! contracts keep reading their existing `ContractVersion` values.
+
+use soroban_sdk::{
+    contracterror, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Symbol,
+};
 //!
 //! ## Reserved error codes (900–999)
 //!
@@ -43,6 +47,16 @@ pub enum GovernanceError {
 
 /// Number of seconds an upgrade must wait before it can be executed.
 pub const UPGRADE_TIMELOCK_SECS: u64 = 48 * 60 * 60;
+
+/// Typed errors returned by the shared governance entry points.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum GovError {
+    /// `migrate` was called with a version that is not greater than the stored
+    /// version (same version re-run, or a downgrade).
+    VersionNotAdvancing = 1,
+}
 
 /// Storage keys used by the shared governance implementation.
 ///
@@ -150,7 +164,10 @@ pub fn get_pending_upgrade(env: &Env) -> Option<PendingUpgrade> {
 
 /// Migrate the contract to a new version.
 ///
-/// Idempotent: calling `migrate` with the version already stored is a no-op.
+/// Requires `new_version > stored version`. Calling `migrate` again with the
+/// same version, or with a lower one (downgrade), returns
+/// [`GovError::VersionNotAdvancing`] and leaves storage untouched, so a
+/// migration can never be re-applied.
 pub fn migrate<T: AdminStore>(env: &Env, new_version: u32) -> Result<(), soroban_sdk::Error> {
     T::admin(env).require_auth();
 
@@ -161,7 +178,7 @@ pub fn migrate<T: AdminStore>(env: &Env, new_version: u32) -> Result<(), soroban
         .unwrap_or(0);
 
     if new_version <= current {
-        return Ok(());
+        return Err(GovError::VersionNotAdvancing.into());
     }
 
     env.storage()
@@ -384,16 +401,16 @@ mod test {
     }
 
     #[test]
-    fn migrate_is_idempotent() {
+    fn migrate_rejects_same_or_lower_version() {
         let (_env, client, _admin) = setup();
         assert_eq!(client.get_contract_version(), 0);
         client.migrate(&2);
         assert_eq!(client.get_contract_version(), 2);
-        // Re-running with the same version is a no-op.
-        client.migrate(&2);
+        // Re-running with the same version is rejected with a typed error.
+        assert!(client.try_migrate(&2).is_err());
         assert_eq!(client.get_contract_version(), 2);
-        // Lower versions do not downgrade.
-        client.migrate(&1);
+        // Lower versions (downgrades) are rejected.
+        assert!(client.try_migrate(&1).is_err());
         assert_eq!(client.get_contract_version(), 2);
     }
 
