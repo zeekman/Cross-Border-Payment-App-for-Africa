@@ -12,7 +12,7 @@
 //! module only wires the contract's storage layout into it.
 use crate::{DataKey, FeeDistributorContract};
 use afripay_governance::AdminStore;
-use soroban_sdk::{Address, Env};
+use soroban_sdk::{contractimpl, contracttype, Address, BytesN, Env, Symbol};
 
 /// Semantic version of this contract. Bumped on every upgrade.
 pub const CONTRACT_VERSION: u32 = 1;
@@ -95,75 +95,11 @@ pub(crate) fn require_gov_admin(env: &Env, admin: &Address, msg: &str) {
     }
 }
 
+// Upgrade, migrate, pause and unpause come from the shared
+// `afripay_governance::governance_impl!` below; this block only adds the
+// two-step admin rotation and the one-off legacy storage migration.
 #[contractimpl]
 impl FeeDistributorContract {
-    /// Schedule a WASM upgrade. Executable after `UPGRADE_TIMELOCK_SECS`.
-    /// Returns the earliest execution timestamp (eta).
-    pub fn propose_upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) -> u64 {
-        require_gov_admin(&env, &admin, "Only admin can upgrade the contract");
-        let eta = env.ledger().timestamp() + UPGRADE_TIMELOCK_SECS;
-        let pending = PendingUpgrade { new_wasm_hash: new_wasm_hash.clone(), eta };
-        env.storage().persistent().set(&GovKey::PendingUpgrade, &pending);
-        bump_persistent(&env, &GovKey::PendingUpgrade);
-        env.events()
-            .publish((Symbol::new(&env, "UpgradeProposed"),), (new_wasm_hash, eta));
-        eta
-    }
-
-    /// Alias of `propose_upgrade` — upgrades are never applied instantly.
-    pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) -> u64 {
-        Self::propose_upgrade(env, admin, new_wasm_hash)
-    }
-
-    pub fn cancel_upgrade(env: Env, admin: Address) {
-        require_gov_admin(&env, &admin, "Only admin can upgrade the contract");
-        bump_persistent(&env, &GovKey::PendingUpgrade);
-        let pending: PendingUpgrade = env
-            .storage()
-            .persistent()
-            .get(&GovKey::PendingUpgrade)
-            .expect("No pending upgrade");
-        env.storage().persistent().remove(&GovKey::PendingUpgrade);
-        env.events()
-            .publish((Symbol::new(&env, "UpgradeCancelled"),), pending.new_wasm_hash);
-    }
-
-    /// Apply the pending upgrade once its timelock has expired.
-    ///
-    /// The new WASM only takes effect after this invocation ends, so the event
-    /// carries the new hash only — the version is reported by `migrate`, which
-    /// runs in the new code. Call `migrate` in the same deployment run.
-    ///
-    /// Upgrades are **irreversible on-chain**; test on testnet first.
-    pub fn execute_upgrade(env: Env, admin: Address) {
-        require_gov_admin(&env, &admin, "Only admin can upgrade the contract");
-        bump_persistent(&env, &GovKey::PendingUpgrade);
-        let pending: PendingUpgrade = env
-            .storage()
-            .persistent()
-            .get(&GovKey::PendingUpgrade)
-            .expect("No pending upgrade");
-        if env.ledger().timestamp() < pending.eta {
-            panic!("Upgrade timelock has not expired");
-        }
-        env.storage().persistent().remove(&GovKey::PendingUpgrade);
-        env.deployer()
-            .update_current_contract_wasm(pending.new_wasm_hash.clone());
-        env.events()
-            .publish((Symbol::new(&env, "Upgraded"),), pending.new_wasm_hash);
-    }
-
-    pub fn get_pending_upgrade(env: Env) -> Option<PendingUpgrade> {
-        bump_instance(&env);
-        bump_persistent(&env, &GovKey::PendingUpgrade);
-        env.storage().persistent().get(&GovKey::PendingUpgrade)
-    }
-
-    /// Run storage migrations for the current WASM.
-    ///
-    /// Runs every intermediate step from the stored version up to
-    /// `CONTRACT_VERSION`, persisting the version after each step so a partial
-    /// run resumes where it stopped. Idempotent: a second call is a no-op.
     /// Propose a two-step admin rotation. The new admin must call
     /// `accept_admin` after `ADMIN_ROTATION_DELAY_SECS`.
     ///
@@ -225,37 +161,47 @@ impl FeeDistributorContract {
         env.storage().persistent().get(&GovKey::PendingAdmin)
     }
 
-    /// Run storage migrations for the current WASM. Idempotent.
-    pub fn migrate(env: Env, admin: Address) {
+    /// Move governance state written by the pre-shared-module layout to the
+    /// keys `afripay-governance` reads. Admin only; safe to call repeatedly.
+    ///
+    /// - `ContractVersion`: persistent -> instance storage.
+    /// - `PendingAdmin` + `PendingAdminEta`: legacy `(Address, eta)` pair ->
+    ///   one `PendingAdmin { new_admin, eta }` record.
+    /// - `Paused` already lives in instance storage under the same key the
+    ///   shared module uses, so it needs no copy.
+    pub fn migrate_legacy_governance(env: Env, admin: Address) {
         require_gov_admin(&env, &admin, "Only admin can perform this action");
-        bump_persistent(&env, &GovKey::ContractVersion);
-        let mut current: u32 = env
+
+        if let Some(version) = env
             .storage()
             .persistent()
-            .get(&GovKey::ContractVersion)
-            .unwrap_or(0);
-        while current < CONTRACT_VERSION {
-            match current {
-                1 => migrate_v1_to_v2(&env),
-                // Add future steps here: 2 => migrate_v2_to_v3(&env), ...
-                _ => {}
+            .get::<GovKey, u32>(&GovKey::ContractVersion)
+        {
+            if !env.storage().instance().has(&GovKey::ContractVersion) {
+                env.storage().instance().set(&GovKey::ContractVersion, &version);
             }
-            let from_version = current;
-            current += 1;
-            env.storage()
+            env.storage().persistent().remove(&GovKey::ContractVersion);
+        }
+
+        if let Some(eta) = env
+            .storage()
+            .persistent()
+            .get::<DataKey, u64>(&DataKey::PendingAdminEta)
+        {
+            if let Some(new_admin) = env
+                .storage()
                 .persistent()
-                .set(&GovKey::ContractVersion, &current);
-            bump_persistent(&env, &GovKey::ContractVersion);
-            env.events().publish(
-                (Symbol::new(&env, "Migrated"),),
-                MigratedEvent { from_version, to_version: current },
-            );
+                .get::<DataKey, Address>(&DataKey::PendingAdmin)
+            {
+                env.storage()
+                    .persistent()
+                    .set(&GovKey::PendingAdmin, &PendingAdmin { new_admin, eta });
+            }
+            env.storage().persistent().remove(&DataKey::PendingAdminEta);
         }
     }
+}
 
-    pub fn get_contract_version(env: Env) -> u32 {
-        bump_instance(&env);
-        bump_persistent(&env, &GovKey::ContractVersion);
 impl AdminStore for FeeDistributorContract {
     fn admin(env: &Env) -> Address {
         env.storage()
@@ -265,6 +211,5 @@ impl AdminStore for FeeDistributorContract {
     }
 }
 
-/// v1 → v2 storage migration. No-op today; kept so the step is recorded.
-fn migrate_v1_to_v2(_env: &Env) {}
+
 afripay_governance::governance_impl!(FeeDistributorContract, CONTRACT_VERSION);

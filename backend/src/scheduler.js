@@ -11,7 +11,7 @@ const {
   jobItemsProcessedTotal,
 } = require('./utils/metrics');
 const { processScheduledPayments } = require('./jobs/scheduledPaymentsJob');
-const { indexContractEvents } = require('./jobs/contractEventIndexer');
+const { indexAllContracts } = require('./jobs/contractEventIndexer');
 const { checkClaimableBalanceExpiry } = require('./jobs/checkClaimableBalanceExpiry');
 const { syncOfferEvents } = require('./jobs/syncOfferEvents');
 const { processRetryQueue } = require('./services/webpush');
@@ -22,6 +22,8 @@ const { cleanupOldNotifications } = require('./jobs/cleanupOldNotifications');
 const { checkKycDocumentExpiry } = require('./jobs/kycExpiryJob');
 const { runKycDocumentRetention } = require('./jobs/kycDocumentRetentionJob');
 const { reconcileTransactionConfirmations } = require('./jobs/transactionConfirmationJob');
+const paymentRequestCleanupJob = require('./jobs/paymentRequestCleanupJob');
+const { expirePendingReferralRewards } = require('./services/referralRewardService');
 
 // Configurable cron expressions — fall back to sensible defaults
 const PAYMENTS_CRON             = process.env.CRON_SCHEDULED_PAYMENTS   || '* * * * *';
@@ -30,13 +32,16 @@ const EXPIRY_CRON               = process.env.CRON_CLAIMABLE_EXPIRY     || '*/15
 const OFFER_SYNC_CRON           = process.env.CRON_OFFER_SYNC           || '*/2 * * * *';
 const PUSH_RETRY_CRON           = process.env.CRON_PUSH_RETRY           || '* * * * *';
 const KYC_EXPIRY_CRON           = process.env.CRON_KYC_EXPIRY           || '0 0 * * *';
+const KYC_RETENTION_CRON        = process.env.CRON_KYC_RETENTION        || '30 2 * * *';
 const ANALYTICS_REFRESH_CRON    = process.env.CRON_ANALYTICS_REFRESH    || '0 * * * *';
 const LOYALTY_MINT_CRON         = process.env.CRON_LOYALTY_MINT         || '* * * * *';
 const FEE_CONFIG_ACTIVATE_CRON  = process.env.CRON_FEE_CONFIG_ACTIVATE  || '* * * * *';
 const NOTIFICATION_CLEANUP_CRON = process.env.CRON_NOTIFICATION_CLEANUP || '0 2 * * *';
+const PAYMENT_REQUEST_CLEANUP_CRON = process.env.PAYMENT_REQUEST_CLEANUP_CRON || '0 * * * *';
 const FEE_CONFIG_REMINDER_CRON  = process.env.CRON_FEE_CONFIG_REMINDER  || '0 * * * *';
 const TX_CONFIRMATION_CRON      = process.env.CRON_TX_CONFIRMATION_RECONCILIATION || '* * * * *';
 const SAVINGS_RECONCILIATION_CRON = process.env.CRON_SAVINGS_RECONCILIATION || '0 */6 * * *';
+const REFERRAL_REWARD_EXPIRY_CRON = process.env.CRON_REFERRAL_REWARD_EXPIRY || '0 * * * *';
 
 // BE-221: when Redis is unavailable, jobs only run unlocked if explicitly allowed.
 // Defaults to true outside production (single-instance dev), false in production.
@@ -70,24 +75,6 @@ function cronIntervalSeconds(expr) {
  * fn receives ctx: { isLockLost(), itemsProcessed(n) }.
  */
 function safeJob(name, fn, { lockTtlMs = 5 * 60 * 1000, cronExpr } = {}) {
-const PAYMENTS_CRON       = process.env.CRON_SCHEDULED_PAYMENTS   || '* * * * *';   // every minute
-const INDEXER_CRON        = process.env.CRON_CONTRACT_INDEXER      || '*/2 * * * *'; // every 2 minutes
-const EXPIRY_CRON         = process.env.CRON_CLAIMABLE_EXPIRY      || '*/15 * * * *'; // every 15 minutes
-const OFFER_SYNC_CRON     = process.env.CRON_OFFER_SYNC            || '*/2 * * * *'; // every 2 minutes
-const PUSH_RETRY_CRON     = process.env.CRON_PUSH_RETRY            || '* * * * *';   // every 60 seconds
-
-const KYC_EXPIRY_CRON      = process.env.CRON_KYC_EXPIRY            || '0 0 * * *';   // daily at midnight
-const KYC_RETENTION_CRON   = process.env.CRON_KYC_RETENTION         || '30 2 * * *';  // daily 02:30
-const ANALYTICS_REFRESH_CRON = process.env.CRON_ANALYTICS_REFRESH   || '0 * * * *';   // hourly
-const LOYALTY_MINT_CRON    = process.env.CRON_LOYALTY_MINT          || '* * * * *';   // every minute
-const FEE_CONFIG_ACTIVATE_CRON = process.env.CRON_FEE_CONFIG_ACTIVATE || '* * * * *'; // every minute
-const NOTIFICATION_CLEANUP_CRON = process.env.CRON_NOTIFICATION_CLEANUP || '0 2 * * *'; // daily at 2 AM
-const PAYMENT_REQUEST_CLEANUP_CRON = process.env.PAYMENT_REQUEST_CLEANUP_CRON || '0 * * * *'; // hourly
-const FEE_CONFIG_REMINDER_CRON = process.env.CRON_FEE_CONFIG_REMINDER || '0 * * * *'; // hourly
-const TX_CONFIRMATION_CRON = process.env.CRON_TX_CONFIRMATION_RECONCILIATION || '* * * * *'; // every minute
-
-// Wrap a job so overlapping runs are skipped and errors are always caught
-function safeJob(name, fn) {
   let running = false;
   const intervalSeconds = cronExpr ? cronIntervalSeconds(cronExpr) : null;
   if (intervalSeconds) jobIntervalSeconds.set({ job: name }, intervalSeconds);
@@ -178,21 +165,16 @@ function register(name, expr, fn, opts = {}) {
   cron.schedule(expr, safeJob(name, fn, { ...opts, cronExpr: expr }));
   logger.info(`${name} job registered`, { cron: expr });
 }
-  cron.schedule(PUSH_RETRY_CRON, safeJob('pushRetryQueue', () => processRetryQueue(db)));
-  logger.info('Push notification retry job registered', { cron: PUSH_RETRY_CRON });
-  cron.schedule(KYC_EXPIRY_CRON, safeJob('kycExpiryJob', checkKycDocumentExpiry));
-  logger.info('KYC document expiry job registered', { cron: KYC_EXPIRY_CRON });
-  cron.schedule(KYC_RETENTION_CRON, safeJob('kycDocumentRetentionJob', runKycDocumentRetention));
-  logger.info('KYC document retention job registered', { cron: KYC_RETENTION_CRON });
 
 function startScheduler() {
   startedAt = Date.now();
   register('scheduledPaymentsJob', PAYMENTS_CRON, processScheduledPayments, { lockTtlMs: 55 * 1000 });
-  register('contractEventIndexer', INDEXER_CRON, indexContractEvents);
+  register('contractEventIndexer', INDEXER_CRON, indexAllContracts);
   register('checkClaimableBalanceExpiry', EXPIRY_CRON, checkClaimableBalanceExpiry);
   register('syncOfferEvents', OFFER_SYNC_CRON, syncOfferEvents);
   register('pushRetryQueue', PUSH_RETRY_CRON, () => processRetryQueue(db), { lockTtlMs: 55 * 1000 });
   register('kycExpiryJob', KYC_EXPIRY_CRON, checkKycDocumentExpiry);
+  register('kycDocumentRetentionJob', KYC_RETENTION_CRON, runKycDocumentRetention);
   register('loyaltyMintJob', LOYALTY_MINT_CRON, processLoyaltyMintQueue, { lockTtlMs: 55 * 1000 });
 
   if (process.env.SAVINGS_VAULT_CONTRACT_ID) {
@@ -209,7 +191,9 @@ function startScheduler() {
   register('activateScheduledFeeConfigs', FEE_CONFIG_ACTIVATE_CRON, activateScheduledFeeConfigs, { lockTtlMs: 55 * 1000 });
   register('remindScheduledFeeConfigs', FEE_CONFIG_REMINDER_CRON, remindScheduledFeeConfigs);
   register('cleanupOldNotifications', NOTIFICATION_CLEANUP_CRON, cleanupOldNotifications);
+  register('paymentRequestCleanup', PAYMENT_REQUEST_CLEANUP_CRON, paymentRequestCleanupJob.run);
   register('transactionConfirmationReconciliation', TX_CONFIRMATION_CRON, reconcileTransactionConfirmations, { lockTtlMs: 55 * 1000 });
+  register('expirePendingReferralRewards', REFERRAL_REWARD_EXPIRY_CRON, expirePendingReferralRewards);
 }
 
 function stopScheduler() {

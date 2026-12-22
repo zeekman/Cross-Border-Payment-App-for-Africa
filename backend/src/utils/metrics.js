@@ -42,6 +42,27 @@ const priceOracleFetchTotal = new client.Counter({
   registers: [registry],
 });
 
+const priceAgeSeconds = new client.Gauge({
+  name: 'price_age_seconds',
+  help: 'Age in seconds of the price rate currently served',
+  labelNames: ['source'],
+  registers: [registry],
+});
+
+const priceSourceInfo = new client.Gauge({
+  name: 'price_source_info',
+  help: 'Currently active price source (value is always 1)',
+  labelNames: ['source'],
+  registers: [registry],
+});
+
+const priceOutlierRejectedTotal = new client.Counter({
+  name: 'price_outlier_rejected_total',
+  help: 'Price updates rejected by the outlier/jump guard',
+  labelNames: ['source'],
+  registers: [registry],
+});
+
 const anchorPollDuration = new client.Histogram({
   name: 'anchor_poll_duration_seconds',
   help: 'Anchor transaction-status poll duration in seconds, per anchor',
@@ -72,6 +93,30 @@ const afripayHorizonDuration = new client.Histogram({
   registers: [registry],
 });
 
+const outboxLagSeconds = new client.Gauge({
+  name: 'afripay_outbox_lag_seconds',
+  help: 'Age in seconds of the oldest undispatched outbox event',
+  registers: [registry],
+});
+
+const outboxPendingEvents = new client.Gauge({
+  name: 'afripay_outbox_pending_events',
+  help: 'Number of outbox events awaiting dispatch',
+  registers: [registry],
+});
+
+const outboxDispatchTotal = new client.Counter({
+  name: 'afripay_outbox_dispatch_total',
+  help: 'Outbox dispatch attempts by consumer and outcome',
+  labelNames: ['consumer', 'status'],
+// KYC attestation reconciliation (issue #1664): DB vs on-chain divergence counts.
+const kycMismatchTotal = new client.Counter({
+  name: 'kyc_mismatch_total',
+  help: 'KYC DB vs on-chain attestation mismatches detected, by divergence type',
+  labelNames: ['type'],
+  registers: [registry],
+});
+
 const activeUsers = new client.Gauge({
   name: 'afripay_active_users',
   help: 'Users with sessions active in last 5 minutes',
@@ -96,6 +141,30 @@ const ledgerListenerLagLedgers = new client.Gauge({
 const ledgerListenerLastEventTimestampSeconds = new client.Gauge({
   name: 'ledger_listener_last_event_timestamp_seconds',
   help: 'Unix time of the last proof of life from the ledger listener (stream event or caught-up poll)',
+  registers: [registry],
+});
+
+// Contract event indexer lag (#1645): ledgers between the RPC head and the indexer cursor.
+const contractIndexerLagLedgers = new client.Gauge({
+  name: 'contract_indexer_lag_ledgers',
+  help: 'Ledgers between the Soroban RPC latest ledger and the contract event indexer cursor',
+  labelNames: ['contract'],
+// Stream health for the single ledger-level payments stream (issue #1675).
+const ledgerListenerConnected = new client.Gauge({
+  name: 'ledger_listener_connected',
+  help: '1 while the ledger payments stream is open, 0 otherwise',
+  registers: [registry],
+});
+
+const ledgerListenerReconnectsTotal = new client.Counter({
+  name: 'ledger_listener_reconnects_total',
+  help: 'Total reconnects of the ledger payments stream',
+  registers: [registry],
+});
+
+const ledgerListenerLagSeconds = new client.Gauge({
+  name: 'ledger_listener_lag_seconds',
+  help: 'Seconds between the newest payment on Horizon and the newest payment the listener stream has delivered',
   registers: [registry],
 });
 
@@ -273,6 +342,14 @@ const fraudRuleErrorsTotal = new client.Counter({
   registers: [registry],
 });
 
+// Usage of deprecated endpoint aliases (e.g. /api/wallet/contacts) so sunsets can be enforced on data.
+const deprecatedEndpointRequestsTotal = new client.Counter({
+  name: 'deprecated_endpoint_requests_total',
+  help: 'Total requests served by a deprecated endpoint alias, labelled by route',
+  labelNames: ['route'],
+  registers: [registry],
+});
+
 // BE-172: shared Redis connection readiness (dropped by a bad merge).
 const redisUp = new client.Gauge({
   name: 'redis_up',
@@ -280,8 +357,53 @@ const redisUp = new client.Gauge({
   registers: [registry],
 });
 
+// PostgreSQL pool gauges (updated by db.js on every pool event).
+const dbPoolTotal = new client.Gauge({
+  name: 'db_pool_total',
+  help: 'Total number of clients in the PostgreSQL pool (active + idle)',
+  registers: [registry],
+});
+
+const dbPoolIdle = new client.Gauge({
+  name: 'db_pool_idle',
+  help: 'Number of idle clients in the PostgreSQL pool',
+  registers: [registry],
+});
+
+const dbPoolWaiting = new client.Gauge({
+  name: 'db_pool_waiting',
+  help: 'Number of queued requests waiting for a PostgreSQL pool client',
+// #1680: referral fraud review queue
+const referralReviewsPending = new client.Gauge({
+  name: 'referral_reviews_pending',
+  help: 'Number of referral rewards currently held in pending_review awaiting admin decision',
+  registers: [registry],
+});
+
+const referralReviewsTotal = new client.Counter({
+  name: 'referral_reviews_total',
+  help: 'Total referral review outcomes, labelled by outcome (approved, rejected, expired)',
+  labelNames: ['outcome'],
+  registers: [registry],
+});
+
+const referralReviewApprovalRate = new client.Gauge({
+  name: 'referral_review_approval_rate',
+  help: 'Ratio of approved referral reviews to all decided reviews (approved + rejected)',
+  registers: [registry],
+});
+
 module.exports = {
+  dbPoolTotal,
+  dbPoolIdle,
+  dbPoolWaiting,
+  referralReviewsPending,
+  referralReviewsTotal,
+  referralReviewApprovalRate,
   priceOracleFetchTotal,
+  priceAgeSeconds,
+  priceSourceInfo,
+  priceOutlierRejectedTotal,
   registry,
   redisUp,
   httpRequestDuration,
@@ -296,6 +418,7 @@ module.exports = {
   emailQueueDepth,
   ledgerListenerLagLedgers,
   ledgerListenerLastEventTimestampSeconds,
+  contractIndexerLagLedgers,
   webhookQueueDepth,
   webhookDeliveriesTotal,
   webhookEndpointsDisabledTotal,
@@ -321,4 +444,8 @@ module.exports = {
   jobIntervalSeconds,
   jobItemsProcessedTotal,
   fraudRuleErrorsTotal,
+  deprecatedEndpointRequestsTotal,
+  outboxLagSeconds,
+  outboxPendingEvents,
+  outboxDispatchTotal,
 };

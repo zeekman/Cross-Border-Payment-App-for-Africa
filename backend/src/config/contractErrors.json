@@ -1,6 +1,15 @@
 {
-  "_doc": "BE-220: Soroban contract failure -> API error mapping. Keys under each contract are contract error numbers (Error(Contract, #N)); 'panics' maps lowercase panic-message substrings. 'common' applies to every contract.",
+  "_doc": "BE-220: Soroban contract failure -> API error mapping. Keys under each contract are contract error numbers (Error(Contract, #N)); 'panics' maps lowercase panic-message substrings. 'common' applies to every contract; codes 900-999 are reserved for the shared afripay-governance GovernanceError.",
   "common": {
+    "codes": {
+      "900": { "http": 409, "code": "UPGRADE_ALREADY_PENDING", "message": "An upgrade is already pending" },
+      "901": { "http": 409, "code": "UPGRADE_TIMELOCK_NOT_ELAPSED", "message": "The upgrade timelock has not elapsed" },
+      "902": { "http": 404, "code": "NO_PENDING_UPGRADE", "message": "No upgrade is pending" },
+      "903": { "http": 503, "code": "CONTRACT_PAUSED", "message": "This service is temporarily paused for maintenance. Please try again later" },
+      "904": { "http": 409, "code": "CONTRACT_ALREADY_PAUSED", "message": "The contract is already paused" },
+      "905": { "http": 409, "code": "CONTRACT_NOT_PAUSED", "message": "The contract is not paused" },
+      "906": { "http": 400, "code": "INVALID_MIGRATION_VERSION", "message": "Invalid contract migration version" }
+    },
     "panics": {
       "contract is paused": { "http": 503, "code": "CONTRACT_PAUSED", "message": "The contract is temporarily paused" },
       "paused": { "http": 503, "code": "CONTRACT_PAUSED", "message": "The contract is temporarily paused" },
@@ -31,6 +40,43 @@
     }
   },
   "disputeResolution": {
+    "codes": {
+      "1": { "http": 409, "code": "DISPUTE_ALREADY_INITIALIZED", "message": "Dispute contract is already initialized" },
+      "2": { "http": 503, "code": "DISPUTE_NOT_INITIALIZED", "message": "Dispute contract is not initialized" },
+      "3": { "http": 400, "code": "DISPUTE_INVALID_AMOUNT", "message": "Dispute amount must be positive" },
+      "4": { "http": 403, "code": "DISPUTE_NOT_PARTY", "message": "You are not a party to this dispute" },
+      "5": { "http": 402, "code": "DISPUTE_INSUFFICIENT_FILING_FEE", "message": "Insufficient balance for the dispute filing fee" },
+      "6": { "http": 402, "code": "DISPUTE_INSUFFICIENT_BALANCE", "message": "Insufficient balance to open this dispute" },
+      "7": { "http": 413, "code": "DISPUTE_EVIDENCE_TOO_LARGE", "message": "Evidence exceeds the maximum allowed size" },
+      "8": { "http": 409, "code": "DISPUTE_EVIDENCE_LIMIT_REACHED", "message": "Evidence limit reached for this dispute" },
+      "9": { "http": 409, "code": "DISPUTE_NOT_OPEN", "message": "Dispute is not open" },
+      "10": { "http": 409, "code": "DISPUTE_DEADLINE_PASSED", "message": "The dispute deadline has passed" },
+      "11": { "http": 403, "code": "DISPUTE_NOT_ARBITRATOR", "message": "Only the arbitrator can do this" },
+      "12": { "http": 403, "code": "DISPUTE_NOT_SUPER_ARBITRATOR", "message": "Only the super arbitrator can do this" },
+      "13": { "http": 409, "code": "DISPUTE_ARBITRATOR_CONFLICT", "message": "The arbitrator is a party to this dispute" },
+      "14": { "http": 409, "code": "DISPUTE_APPEAL_ALREADY_FILED", "message": "An appeal has already been filed" },
+      "15": { "http": 409, "code": "DISPUTE_NOT_IN_APPEAL_WINDOW", "message": "This dispute cannot be appealed now" },
+      "16": { "http": 409, "code": "DISPUTE_APPEAL_WINDOW_CLOSED", "message": "The appeal window has closed" },
+      "17": { "http": 409, "code": "DISPUTE_APPEAL_WINDOW_OPEN", "message": "The appeal window is still open" },
+      "18": { "http": 409, "code": "DISPUTE_NOT_UNDER_APPEAL", "message": "Dispute is not under appeal" },
+      "19": { "http": 409, "code": "DISPUTE_NO_AGENT", "message": "This dispute has no payout agent" },
+      "20": { "http": 403, "code": "DISPUTE_ESCROW_NOT_REGISTERED", "message": "Escrow contract is not registered" },
+      "21": { "http": 403, "code": "DISPUTE_NOT_ADMIN", "message": "Only the admin can do this" },
+      "22": { "http": 409, "code": "DISPUTE_NOT_AWAITING_FINALIZATION", "message": "Dispute is not awaiting finalization" },
+      "23": { "http": 403, "code": "DISPUTE_NOT_AGENT", "message": "Only the dispute's agent can do this" },
+      "24": { "http": 403, "code": "DISPUTE_NOT_SENDER", "message": "Only the dispute's sender can do this" },
+      "25": { "http": 409, "code": "DISPUTE_DEADLINE_NOT_ELAPSED", "message": "The resolution deadline has not passed yet" },
+      "26": { "http": 400, "code": "DISPUTE_FILING_FEE_TOO_HIGH", "message": "Filing fee exceeds the 50 USDC maximum" },
+      "27": { "http": 403, "code": "DISPUTE_NOT_PENDING_ARBITRATOR", "message": "Only the pending arbitrator can accept" },
+      "28": { "http": 409, "code": "DISPUTE_ALREADY_SETTLED", "message": "Dispute is already settled" },
+      "29": { "http": 409, "code": "DISPUTE_SUPER_ARBITRATOR_NOT_CONFLICTED", "message": "No substitute is needed for this dispute" },
+      "30": { "http": 403, "code": "DISPUTE_NOT_PANEL_ARBITRATOR", "message": "Only panel arbitrators can vote" },
+      "31": { "http": 409, "code": "DISPUTE_ALREADY_VOTED", "message": "You have already voted on this dispute" },
+      "32": { "http": 409, "code": "DISPUTE_PANEL_FULL", "message": "The arbitrator panel is full" },
+      "33": { "http": 409, "code": "DISPUTE_ARBITRATOR_EXISTS", "message": "Arbitrator is already in the panel" },
+      "34": { "http": 404, "code": "DISPUTE_ARBITRATOR_NOT_FOUND", "message": "Arbitrator is not in the panel" },
+      "35": { "http": 400, "code": "DISPUTE_INVALID_QUORUM", "message": "Quorum must be between 1 and 10000 basis points" }
+    },
     "panics": {
       "dispute not found": { "http": 404, "code": "DISPUTE_NOT_FOUND", "message": "Dispute not found" },
       "already resolved": { "http": 409, "code": "DISPUTE_ALREADY_RESOLVED", "message": "Dispute is already resolved" },
@@ -44,6 +90,9 @@
     }
   },
   "kycAttestation": {
+    "codes": {
+      "1": { "http": 400, "code": "KYC_BATCH_TOO_LARGE", "message": "Too many revocations in one batch (maximum 50)" }
+    },
     "panics": {
       "not attested": { "http": 403, "code": "KYC_REQUIRED", "message": "KYC verification is required" },
       "attestation expired": { "http": 403, "code": "KYC_EXPIRED", "message": "KYC attestation has expired" },

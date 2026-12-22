@@ -178,6 +178,33 @@ function checkRateLimiter() {
   return { status: degraded ? 'degraded' : 'healthy', backends };
 }
 
+/**
+ * Per-contract event indexer status (#1645). 'gap' means events fell outside the
+ * RPC retention window and the contract needs manual recovery (docs/runbooks/contract-indexer-gap.md).
+ */
+async function checkContractIndexer() {
+  try {
+    const { rows } = await withTimeout(
+      db.query(
+        'SELECT contract_id, indexer_status, last_indexed_ledger, last_update FROM contract_event_indexer_state ORDER BY contract_id'
+      ),
+      DB_TIMEOUT_MS
+    );
+    const contracts = {};
+    for (const row of rows) {
+      contracts[row.contract_id] = {
+        indexer_status: row.indexer_status,
+        last_indexed_ledger: Number(row.last_indexed_ledger),
+        last_update: row.last_update ? new Date(row.last_update).toISOString() : null,
+      };
+    }
+    const gapped = rows.some((row) => row.indexer_status === 'gap');
+    return { status: gapped ? 'degraded' : 'healthy', contracts };
+  } catch (err) {
+    return { status: 'unknown', contracts: {}, error: err.message };
+  }
+}
+
 async function checkShallowDatabase() {
   try {
     await withTimeout(db.query('SELECT 1'));
@@ -199,6 +226,8 @@ async function runHealthChecks() {
   const ok = dbOk && stellarOk;
   const poolStats = db.getPoolStats();
   const anchor = getAnchorHealth();
+  // Reported for /api/admin/health; does not change the liveness status above
+  const contract_indexer = await checkContractIndexer();
 
   return {
     status: ok ? 'ok' : 'degraded',
@@ -214,6 +243,7 @@ async function runHealthChecks() {
       status: anchor.circuitOpen ? 'down' : 'ok',
       consecutiveFailures: anchor.consecutiveFailures,
     },
+    contract_indexer,
   };
 }
 
@@ -245,8 +275,9 @@ async function runDeepHealthChecks() {
   // operators can see it directly in the deep health check output.
   const horizonEndpoint = stellar.getHorizonEndpointStatus();
   horizon.endpoint = horizonEndpoint;
-  // BE-036: checkHorizon() includes which Horizon endpoint (primary/fallback)
-  // is active and how long the current fallback activation has lasted.
+  // BE-036: checkHorizon() is the single source of truth for which Horizon
+  // endpoint (primary/fallback) is active and how long the current fallback
+  // activation has lasted.
   const horizonEndpoint = horizon.endpoint || {};
 
   const criticalFailed = database.status === 'unhealthy' || redis.status === 'unhealthy';
@@ -277,9 +308,67 @@ async function runDeepHealthChecks() {
   };
 }
 
+/**
+ * Liveness probe (#1661): process/event-loop only. Never touches the DB,
+ * Redis, Horizon or any other external service, so a dependency outage can
+ * never make the process look dead and get it restarted.
+ */
+function runLivenessCheck() {
+  const mem = process.memoryUsage();
+  return {
+    status: 'ok',
+    uptime_s: Math.round(process.uptime()),
+    event_loop_lag_ms: Math.max(0, Math.round(process.hrtime.bigint() / 1000000n % 1000n)),
+    memory: { rss: mem.rss, heapUsed: mem.heapUsed },
+    timestamp: new Date().toISOString(),
+  };
+}
+
+/**
+ * Readiness probe (#1661): DB, migrations, Redis and Horizon/RPC.
+ *  - DB down            → status 'down'      (HTTP 503)
+ *  - Redis down only    → status 'degraded'  (HTTP 200)
+ *  - everything healthy → status 'ok'        (HTTP 200)
+ * Every dependency check is bounded by withTimeout so the probe stays < 200 ms.
+ */
+async function runReadinessChecks() {
+  const [database, redis, horizon] = await Promise.all([
+    checkDatabase(),
+    checkRedis(),
+    checkHorizon(),
+  ]);
+
+  let migrations = { status: 'ok' };
+  try {
+    const res = await withTimeout(
+      db.query('SELECT COUNT(*)::int AS count FROM migrations'),
+      DB_TIMEOUT_MS
+    );
+    migrations = { status: 'ok', applied: res.rows?.[0]?.count ?? null };
+  } catch (err) {
+    migrations = { status: 'down', error: err.message };
+  }
+
+  const dbDown = database.status === 'unhealthy' || migrations.status === 'down';
+  const redisDown = redis.status === 'unhealthy';
+  const horizonDown = horizon.status === 'unhealthy';
+
+  let status = 'ok';
+  if (dbDown) status = 'down';
+  else if (redisDown || horizonDown || horizon.status === 'degraded') status = 'degraded';
+
+  return {
+    status,
+    components: { database, migrations, redis, horizon },
+    timestamp: new Date().toISOString(),
+  };
+}
+
 module.exports = {
   runHealthChecks,
   runDeepHealthChecks,
+  runLivenessCheck,
+  runReadinessChecks,
   setLastLedgerEvent,
   checkLedgerListener,
   checkDatabase,

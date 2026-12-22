@@ -167,9 +167,18 @@ Current contribution rate, and insurance already paid for an escrow.
 
 ### Administration
 
-#### `update_admin(env, new_admin)`
-Rotates the admin. Requires authorisation from **both** the current and
-the new admin. Emits `AdminUpdated`.
+#### Admin rotation: `propose_admin` → `accept_admin`
+The admin can only change through the two-step governance flow:
+
+1. The current admin calls `propose_admin(admin, new_admin)`. It returns the
+   earliest acceptance time, `now + ADMIN_ROTATION_DELAY` (24 hours).
+2. During the delay, monitoring can spot the proposal and the admin can call
+   `cancel_admin_proposal(admin)`.
+3. After the delay, the new admin calls `accept_admin(new_admin)`. Calling it
+   earlier fails.
+
+`update_admin` (instant rotation) exists only in test and `testutils` builds
+and is not in the production WASM. See `contracts/UPGRADING.md`.
 
 ---
 

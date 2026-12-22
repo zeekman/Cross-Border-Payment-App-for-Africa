@@ -1,8 +1,6 @@
 const db = require('../db');
 const webpush = require('../services/webpush');
 const ledgerListener = require('../services/ledgerListener');
-const { persistAndBroadcast } = require('../services/notificationInbox');
-const logger = require('../utils/logger');
 
 /**
  * POST /api/notifications/subscribe
@@ -90,33 +88,6 @@ async function unsubscribe(req, res, next) {
 }
 
 /**
- * Send a Web Push notification to a specific user by their DB user id.
- * Called internally by the Horizon streaming worker.
- * Also persists to in-app notification inbox and broadcasts via Socket.IO.
- */
-async function sendPushToUser(userId, payload) {
-  const { rows } = await db.query(
-    'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1 AND active = true',
-    [userId],
-  );
-
-  if (payload) {
-    try {
-      await persistAndBroadcast(userId, 'push', payload.title, payload.body, payload.data);
-    } catch (err) {
-      logger.warn('Failed to persist notification', { error: err.message, userId });
-    }
-  }
-
-  // Fan out to every active device. Failures (including permanent 410/404)
-  // are tracked per subscription inside webpush.sendNotification.
-  const body = JSON.stringify(payload);
-  await Promise.all(rows.map((sub) => webpush.sendNotification(
-    { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, body, sub.id, db,
-  ).catch(() => {})));
-}
-
-/**
  * GET /api/notifications/subscription-health
  * Lets the frontend (PushNotificationPrompt.jsx) know whether the user's
  * push subscription has been deactivated after repeated delivery failures,
@@ -157,4 +128,4 @@ async function getDeadLetterNotifications(req, res, next) {
   }
 }
 
-module.exports = { subscribe, unsubscribe, sendPushToUser, getDeadLetterNotifications, getSubscriptionHealth };
+module.exports = { subscribe, unsubscribe, getDeadLetterNotifications, getSubscriptionHealth };

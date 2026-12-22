@@ -1,16 +1,18 @@
 const db = require('../db');
+const { parsePagination, buildKeysetWhere, formatPage } = require('../utils/pagination');
 
 async function listNotifications(req, res, next) {
   try {
-    const limit = Math.min(100, parseInt(req.query.limit, 10) || 20);
-    const cursor = req.query.cursor ? parseInt(req.query.cursor, 10) : null;
+    const { limit, cursor, invalid } = parsePagination(req);
+    if (invalid) return res.status(400).json({ error: 'Invalid cursor' });
 
     const conditions = ['user_id = $1'];
-    const params = [req.user.userId];
+    let params = [req.user.userId];
 
-    if (cursor) {
-      params.push(cursor);
-      conditions.push(`id < $${params.length}`);
+    const keyset = buildKeysetWhere(cursor, params);
+    if (keyset.clause) {
+      conditions.push(keyset.clause);
+      params = keyset.params;
     }
 
     const where = conditions.join(' AND ');
@@ -19,16 +21,12 @@ async function listNotifications(req, res, next) {
     const { rows } = await db.query(
       `SELECT * FROM notifications
        WHERE ${where}
-       ORDER BY created_at DESC
+       ORDER BY created_at DESC, id DESC
        LIMIT $${params.length}`,
       params
     );
 
-    const hasMore = rows.length > limit;
-    const data = hasMore ? rows.slice(0, limit) : rows;
-    const nextCursor = hasMore ? data[data.length - 1].id : null;
-
-    res.json({ data, next_cursor: nextCursor, has_more: hasMore });
+    res.json(formatPage(rows, limit));
   } catch (err) {
     next(err);
   }
