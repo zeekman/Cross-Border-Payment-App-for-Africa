@@ -7,17 +7,25 @@ migration that depends on an earlier one (e.g. `ALTER TABLE` on a table a
 different file creates) can run out of order and fail — or, worse, run in a
 different order on different machines.
 
-**Convention:** `<unix-ms-timestamp>_<slug>.{js,sql}` — a 13-digit
-millisecond epoch prefix, unique and strictly increasing, followed by a
-short descriptive slug.
+**Convention:** `<YYYYMMDDHHMMSS>_<slug>.{js,sql}` — a 14-digit UTC
+timestamp prefix, unique and strictly increasing, followed by a short
+descriptive slug. Example: `20261227093000_add_payout_batches.js`.
 
-To create a new migration, use node-pg-migrate's own generator so the
-timestamp is filled in automatically and correctly:
+The older 13-digit millisecond-epoch files (`1710000000000_…` through
+`1710000086000_…`) and the three historical collisions are frozen. Do not
+rename them. Everything added from now on uses the 14-digit form.
+
+To create a new migration, use node-pg-migrate's own generator with the UTC
+filename format so the timestamp is filled in automatically:
 
 ```sh
 cd backend
-npx node-pg-migrate create <short-description> -m ../database/migrations
+npx node-pg-migrate create <short-description> -m ../database/migrations --migration-filename-format utc
 ```
+
+If your generator version writes a 13-digit prefix, rename the new file to
+the 14-digit form before opening the PR. CI rejects a new 13-digit prefix,
+because it numerically sorts below the current maximum.
 
 Do not hand-write a numeric prefix (`037_...`, `NNN_...`) or leave a file
 unprefixed — both were tried historically in this folder and led to
@@ -26,7 +34,15 @@ a full rename to timestamp prefixes, preserved through `git mv` so file
 history/blame is intact — see git log).
 
 CI enforces this: `backend/scripts/check-migration-prefixes.js` fails the
-build if any two migration files share a numeric prefix.
+build if:
+
+- two migration files share a numeric prefix, unless every file in that
+  group is in the explicit allow-list of historical collisions; or
+- a migration added on the PR (relative to the base branch) has a prefix not
+  greater than the highest existing prefix.
+
+The allow-list is closed. Adding a new file that reuses a historical prefix
+still fails.
 
 ## One-time rename note (BE-207)
 
