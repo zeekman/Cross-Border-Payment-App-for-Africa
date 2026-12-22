@@ -313,13 +313,27 @@ const dsarLimiter = rateLimit({
   },
 });
 
+// Admin endpoints: 30 req/min per admin user
+const adminLimiter = rateLimit({
+  windowMs: WINDOW_1MIN,
+  max: 30,
+  keyGenerator: makeKeyByAdmin,
+  store: new RedisStore(WINDOW_1MIN, 'admin'),
+  standardHeaders: false,
+  legacyHeaders: false,
+  handler(req, res, next, options) {
+    onLimitReached(req, res, options);
+    makeHeaders(req, res, { limit: options.max, remaining: 0, resetTime: new Date(Date.now() + options.windowMs) });
+    res.status(429).json({ error: 'Admin rate limit exceeded.' });
+  },
+});
+
 // ── Named per-route auth limiters (BE-194) ─────────────────────────────────
 // Mounted next to each route in routes/auth.js so a new auth route can't be
 // added without an explicit limiter. Per-user limiters must be mounted after
 // authMiddleware so req.user is populated; unauthenticated callers fall back
 // to the trusted IP.
 const WINDOW_5MIN = 5 * 60 * 1000;
-const WINDOW_1HOUR = 60 * 60 * 1000;
 
 function buildLimiter({ windowMs, max, prefix, keyGenerator, error, limitedResponse }) {
   return tagLimiter(rateLimit({
@@ -563,6 +577,7 @@ module.exports = {
   smsSendLimiter,
   paymentRequestCreateLimiter,
   authActionLimiter,
+  adminLimiter,
   RedisStore,
   getRateLimiterStatus,
   getTrustedIp,
