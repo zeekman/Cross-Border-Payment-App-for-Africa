@@ -457,16 +457,13 @@ jobs:
           cargo test --manifest-path "$manifest"
         done
 
-    - name: Clippy (all contracts)
-      # continue-on-error: first run of clippy in this repo; not yet triaged.
-      # Makes lints visible without blocking merges until baseline is assessed.
-      continue-on-error: true
-      run: |
-        set -e
-        for manifest in contracts/*/Cargo.toml; do
-          echo "=== Clippy $(dirname "$manifest")/ ==="
-          cargo clippy --manifest-path "$manifest" --target wasm32-unknown-unknown --release -- -D warnings
-        done
+    - name: Format check (contracts workspace)
+      working-directory: contracts
+      run: cargo fmt --all -- --check
+
+    - name: Clippy (contracts workspace, all targets)
+      working-directory: contracts
+      run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
     - name: Audit dependencies (contracts)
       # continue-on-error: known-advisory triage hasn't happened yet; informational for now
