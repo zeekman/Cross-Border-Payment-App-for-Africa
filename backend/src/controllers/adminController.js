@@ -20,7 +20,7 @@ const {
 let stellarStatsCache = null;
 let stellarStatsCacheTime = 0;
 const CACHE_DURATION = 10000; // 10 seconds
-const { clawbackAsset } = require('../services/stellar');
+const { createProposal } = require('./multisigApprovalController');
 
 async function getStats(req, res, next) {
   try {
@@ -173,40 +173,24 @@ async function getStellarNetworkStats(req, res, next) {
 /**
  * POST /api/admin/clawback
  * Admin-only: clawback an asset from a user's account for regulatory compliance.
- * Requires ISSUER_PUBLIC_KEY and ISSUER_ENCRYPTED_SECRET_KEY env vars.
- * All clawback operations are logged in the audit log.
+ * Clawbacks are always high-value: they open a multisig-approval proposal (202) and
+ * run only after quorum via POST /api/admin/approvals/:id/execute (issue #1642).
  */
 async function clawback(req, res, next) {
   try {
     const { from, asset, amount, reason } = req.body;
 
-    const issuerPublicKey = process.env.ISSUER_PUBLIC_KEY;
-    const encryptedIssuerSecretKey = process.env.ISSUER_ENCRYPTED_SECRET_KEY;
-
-    if (!issuerPublicKey || !encryptedIssuerSecretKey) {
-      return res.status(500).json({ error: 'Issuer credentials not configured' });
-    }
-
-    const { transactionHash, ledger } = await clawbackAsset({
-      issuerPublicKey,
-      encryptedIssuerSecretKey,
-      fromPublicKey: from,
-      asset,
+    const proposal = await createProposal(req, {
+      operation: 'clawback',
+      payload: { from, asset, amount, reason: reason || null },
       amount,
+      description: `clawback ${asset} ${amount} from ${from}`.slice(0, 200),
+      recipient: from,
     });
 
-    await audit.log(req.user.userId, 'admin_clawback', req.ip, req.headers['user-agent'], {
-      from,
-      asset,
-      amount,
-      reason: reason || null,
-      transaction_hash: transactionHash,
-    });
-
-    res.json({
-      message: 'Clawback executed successfully',
-      transaction_hash: transactionHash,
-      ledger,
+    res.status(202).json({
+      message: 'Clawback proposed; awaiting multisig approval',
+      ...proposal,
     });
   } catch (err) {
     next(err);
@@ -849,7 +833,7 @@ async function getFraudShadowReport(req, res, next) {
 // ---------------------------------------------------------------------------
 // Bulk User Management (#692)
 // ---------------------------------------------------------------------------
-const { sendEmail } = require('../services/email');
+const { notify } = require('../services/notify');
 
 const BULK_MAX = 500;
 
@@ -869,7 +853,6 @@ function validateBulkRequest(req, res) {
 async function bulkSuspend(req, res, next) {
   if (!validateBulkRequest(req, res)) return;
   const { userIds, reason } = req.body;
-  const { persistAndBroadcast } = require('../services/notificationInbox');
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
@@ -892,10 +875,14 @@ async function bulkSuspend(req, res, next) {
 
     // Send in-app notifications for suspended users (fire-and-forget)
     affectedUsers.forEach(u => {
-      persistAndBroadcast(u.id, 'account_suspended', 'Account Suspended',
-        `Your account has been suspended. Reason: ${reason || 'Policy violation'}`,
-        { reason: reason || null }
-      ).catch(() => {});
+      notify(u.id, 'security_alert', {
+        inbox: {
+          type: 'account_suspended',
+          title: 'Account Suspended',
+          body: `Your account has been suspended. Reason: ${reason || 'Policy violation'}`,
+          data: { reason: reason || null },
+        },
+      }).catch(() => {});
     });
 
     res.json({ message: 'Users suspended', count: userIds.length });
@@ -910,7 +897,6 @@ async function bulkSuspend(req, res, next) {
 async function bulkUnsuspend(req, res, next) {
   if (!validateBulkRequest(req, res)) return;
   const { userIds } = req.body;
-  const { persistAndBroadcast } = require('../services/notificationInbox');
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
@@ -930,10 +916,14 @@ async function bulkUnsuspend(req, res, next) {
 
     // Send in-app notifications for unsuspended users (fire-and-forget)
     affectedUsers.forEach(u => {
-      persistAndBroadcast(u.id, 'account_unsuspended', 'Account Reinstated',
-        'Your account suspension has been lifted. You can now use AfriPay normally.',
-        {}
-      ).catch(() => {});
+      notify(u.id, 'security_alert', {
+        inbox: {
+          type: 'account_unsuspended',
+          title: 'Account Reinstated',
+          body: 'Your account suspension has been lifted. You can now use AfriPay normally.',
+          data: {},
+        },
+      }).catch(() => {});
     });
 
     res.json({ message: 'Users unsuspended', count: userIds.length });
@@ -1152,13 +1142,71 @@ async function bulkKycUpdate(req, res, next) {
  * grouped by country/route/day, backed by the audit_logs entries the
  * geoRestriction middleware writes for every denied request.
  *
+ * #1681: each denial also records the resolved country and the IP source
+ * (i.e. which header/peer the client IP was resolved from, per
+ * utils/trustProxy.js). This endpoint surfaces those fields both in the
+ * aggregate breakdown and in the per-denial detail list so compliance can
+ * audit proxy configuration and spot spoofed X-Forwarded-For attempts.
+ *
  * Query params: from, to (ISO date strings; default last 30 days).
  */
 async function getGeoDenialsReport(req, res, next) {
   try {
     const { from, to } = req.query;
     const report = await audit.getGeoDenialReport({ from, to });
-    res.json(report);
+
+    // Enrich the report with resolved country + IP source per denial. The
+    // geoRestriction middleware stores these in the audit_logs `new_value`
+    // JSON payload (country, ip_source, resolved_ip).
+    const conditions = [`action = 'geo_denied'`];
+    const params = [];
+    if (from) {
+      params.push(from);
+      conditions.push(`created_at >= $${params.length}`);
+    }
+    if (to) {
+      params.push(to);
+      conditions.push(`created_at <= $${params.length}`);
+    }
+
+    const { rows: denialRows } = await db.query(
+      `SELECT id, created_at, ip_address, resource_type, resource_id, new_value
+       FROM audit_logs
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY created_at DESC
+       LIMIT 500`,
+      params
+    );
+
+    const denials = denialRows.map((row) => {
+      const payload = row.new_value || {};
+      return {
+        id: row.id,
+        created_at: row.created_at,
+        ip_address: row.ip_address,
+        route: payload.route || row.resource_id || null,
+        country: payload.country || payload.resolved_country || null,
+        ip_source: payload.ip_source || payload.ipSource || null,
+        resolved_ip: payload.resolved_ip || payload.resolvedIp || row.ip_address || null,
+      };
+    });
+
+    // Aggregate counts by resolved country and IP source for quick review.
+    const byCountry = {};
+    const byIpSource = {};
+    for (const d of denials) {
+      const countryKey = d.country || 'unknown';
+      byCountry[countryKey] = (byCountry[countryKey] || 0) + 1;
+      const sourceKey = d.ip_source || 'unknown';
+      byIpSource[sourceKey] = (byIpSource[sourceKey] || 0) + 1;
+    }
+
+    res.json({
+      ...report,
+      denials,
+      by_country: byCountry,
+      by_ip_source: byIpSource,
+    });
   } catch (err) {
     next(err);
   }
@@ -1371,6 +1419,169 @@ async function updateTransactionMonitoringCase(req, res, next) {
   }
 }
 
+// BE-232: data-subject requests with their statutory deadlines. Overdue means
+// past due_at and not completed.
+async function getDsarRequests(req, res, next) {
+  try {
+    const limit = Math.min(parseInt(req.query.limit, 10) || 100, 500);
+    const { rows } = await db.query(
+      `SELECT id, user_id, type, status, requested_at, due_at, completed_at,
+              (completed_at IS NULL AND due_at < NOW()) AS overdue
+       FROM dsar_requests
+       ORDER BY (completed_at IS NULL) DESC, due_at ASC
+       LIMIT $1`,
+      [limit]
+    );
+    res.json({ requests: rows });
+// ---------------------------------------------------------------------------
+// Referral Fraud Review Queue (#1680)
+// ---------------------------------------------------------------------------
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * GET /api/admin/referral-reviews
+ * Lists referral rewards held in `pending_review`, including the linked
+ * accounts, the shared abuse signals that triggered the hold, and amounts.
+ */
+async function listPendingReferralReviews(req, res, next) {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, parseInt(req.query.limit, 10) || 20);
+    const offset = (page - 1) * limit;
+
+    const { rows: countRows } = await db.query(
+      `SELECT COUNT(*) AS count FROM referral_rewards WHERE status = 'pending_review'`
+    );
+    const total = parseInt(countRows[0].count, 10);
+
+    const { rows } = await db.query(
+      `SELECT rr.id,
+              rr.referrer_id,
+              rr.referee_id,
+              rr.amount,
+              rr.asset,
+              rr.status,
+              rr.created_at,
+              rr.review_expires_at,
+              rr.review_reasons,
+              rr.review_score,
+              rr.review_signals,
+              referrer.email AS referrer_email,
+              referrer.full_name AS referrer_name,
+              referee.email AS referee_email,
+              referee.full_name AS referee_name
+       FROM referral_rewards rr
+       LEFT JOIN users referrer ON referrer.id = rr.referrer_id
+       LEFT JOIN users referee ON referee.id = rr.referee_id
+       WHERE rr.status = 'pending_review'
+       ORDER BY rr.created_at ASC
+       LIMIT $1 OFFSET $2`,
+      [limit, offset]
+    );
+
+    res.json({ data: rows, total, page, limit });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/admin/referral-reviews/:id/approve
+ * Approves a held referral reward and releases it for payout.
+ */
+async function approveReferralReview(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ error: 'Invalid referral reward id' });
+    }
+
+    const { rows } = await db.query(
+      `UPDATE referral_rewards
+       SET status = 'approved',
+           reviewed_by = $2,
+           reviewed_at = NOW(),
+           review_expires_at = NULL
+       WHERE id = $1 AND status = 'pending_review'
+       RETURNING *`,
+      [id, req.user.userId]
+    );
+
+    if (!rows[0]) {
+      return res.status(404).json({ error: 'Pending referral review not found' });
+    }
+
+    await audit.auditLog(req, 'referral_review_approved', {
+      type: 'referral_reward',
+      id,
+      oldValue: { status: 'pending_review' },
+      newValue: {
+        status: 'approved',
+        referrer_id: rows[0].referrer_id,
+        referee_id: rows[0].referee_id,
+        amount: rows[0].amount,
+        asset: rows[0].asset,
+      },
+    });
+
+    res.json({ message: 'Referral reward approved', reward: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/admin/referral-reviews/:id/reject
+ * Rejects a held referral reward. A non-empty `reason` is required.
+ */
+async function rejectReferralReview(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ error: 'Invalid referral reward id' });
+    }
+
+    const { reason } = req.body || {};
+    if (!reason || typeof reason !== 'string' || !reason.trim()) {
+      return res.status(400).json({ error: 'A non-empty reason is required to reject a referral reward' });
+    }
+
+    const { rows } = await db.query(
+      `UPDATE referral_rewards
+       SET status = 'rejected',
+           review_reason = $3,
+           reviewed_by = $2,
+           reviewed_at = NOW(),
+           review_expires_at = NULL
+       WHERE id = $1 AND status = 'pending_review'
+       RETURNING *`,
+      [id, req.user.userId, reason.trim()]
+    );
+
+    if (!rows[0]) {
+      return res.status(404).json({ error: 'Pending referral review not found' });
+    }
+
+    await audit.auditLog(req, 'referral_review_rejected', {
+      type: 'referral_reward',
+      id,
+      oldValue: { status: 'pending_review' },
+      newValue: {
+        status: 'rejected',
+        reason: reason.trim(),
+        referrer_id: rows[0].referrer_id,
+        referee_id: rows[0].referee_id,
+        amount: rows[0].amount,
+        asset: rows[0].asset,
+      },
+    });
+
+    res.json({ message: 'Referral reward rejected', reward: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   getStats,
   getUsers,
@@ -1402,6 +1613,7 @@ module.exports = {
   bulkKycUpdate,
   // #698
   getAuditLogs,
+  getDsarRequests,
   getGeoDenialsReport,
   // #979 (BE-032)
   overrideAmlFlag,
@@ -1410,4 +1622,8 @@ module.exports = {
   saveCorridorConfig,
   getTransactionMonitoringCases,
   updateTransactionMonitoringCase,
+  // #1680
+  listPendingReferralReviews,
+  approveReferralReview,
+  rejectReferralReview,
 };

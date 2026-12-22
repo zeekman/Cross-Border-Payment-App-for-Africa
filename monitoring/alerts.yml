@@ -55,6 +55,23 @@ groups:
             One or more subscriber endpoints reached WEBHOOK_MAX_CONSECUTIVE_FAILURES and
             were disabled. Their owners were notified.
 
+  # #1645: contract event indexer falling behind the RPC head
+  - name: contract-event-indexer
+    rules:
+      - alert: ContractIndexerLagging
+        # Ledgers close roughly every 5s, so 720 ledgers is about an hour behind the RPC head.
+        # Retention is about 7 days by default; an hour of lag leaves room to recover.
+        expr: max by (contract) (contract_indexer_lag_ledgers) > 720
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Contract indexer for {{ $labels.contract }} is {{ $value }} ledgers behind the RPC head"
+          description: >-
+            Events are not being indexed fast enough. If the lag reaches the RPC retention
+            window (about 7 days by default) those events are lost and the contract needs
+            recovery. See docs/runbooks/contract-indexer-gap.md.
+
   # BE-222: background job alert rules
   - name: background-jobs
     rules:

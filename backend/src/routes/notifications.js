@@ -3,6 +3,7 @@ const authMiddleware = require('../middleware/auth');
 const { readLimiter } = require('../middleware/rateLimiter');
 const { subscribe, unsubscribe, getSubscriptionHealth } = require('../controllers/notificationController');
 const { listNotifications, markAsRead, markAllAsRead, getUnreadCount } = require('../controllers/notificationInboxController');
+const { getNotificationPreferences, updateNotificationPreferences } = require('../controllers/notificationPreferencesController');
 
 router.use(authMiddleware);
 router.use(readLimiter);
@@ -145,5 +146,48 @@ router.post('/notifications/read-all', markAllAsRead);
 router.get('/notifications/unread-count', getUnreadCount);
 
 router.delete('/subscribe', unsubscribe);
+
+/**
+ * @swagger
+ * /api/notifications/preferences:
+ *   get:
+ *     summary: Get notification preferences per event type and channel
+ *     tags: [Notifications]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Full preference matrix with defaults applied
+ */
+router.get('/preferences', getNotificationPreferences);
+
+/**
+ * @swagger
+ * /api/notifications/preferences:
+ *   put:
+ *     summary: Update notification preferences (partial update)
+ *     tags: [Notifications]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [preferences]
+ *             properties:
+ *               preferences:
+ *                 type: object
+ *                 description: "{ [eventType]: { [channel]: boolean } }"
+ *     responses:
+ *       200:
+ *         description: Updated preference matrix
+ *       400:
+ *         description: Unknown event type or channel, or non-boolean value
+ *       422:
+ *         description: Would disable every channel for security_alert
+ */
+router.put('/preferences', updateNotificationPreferences);
 
 module.exports = router;

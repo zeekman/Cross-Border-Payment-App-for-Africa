@@ -106,6 +106,31 @@ env.ledger().set_sequence_number(1_000_000);
 env.ledger().set_sequence_number(1_000_000 + INSTANCE_BUMP_AMOUNT + 1);
 // record is still readable because the entry point extended its TTL
 ```
+## Typed bindings
+
+The backend talks to contracts through typed TypeScript clients generated from each contract's
+WASM spec, committed under `backend/src/contracts/generated/<contract>/`.
+
+Regenerate them with:
+
+```bash
+bash contracts/scripts/generate-bindings.sh          # rebuild WASM + rewrite bindings
+bash contracts/scripts/generate-bindings.sh --check  # what CI runs: fails on any drift
+```
+
+The script needs `cargo` (with the `wasm32-unknown-unknown` target) and the `stellar` CLI.
+
+### Changing a contract interface
+
+1. Change the function signature, types or events in `contracts/<contract>/src/`.
+2. Run `bash contracts/scripts/generate-bindings.sh`.
+3. Commit the contract change **and** the regenerated files under
+   `backend/src/contracts/generated/` in the same PR.
+4. Update the backend caller(s) to match the new signature.
+
+The `Contract bindings up to date` CI job re-runs the generator and fails if the committed
+bindings differ from the output, so a contract change without regenerated bindings cannot merge.
+
 ## Admin rotation
 
 All nine contracts above support a **two-step admin rotation** (SC-120 / SC-190). The flow is:
@@ -234,12 +259,28 @@ See [deploy.sh](./deploy.sh) for detailed deployment instructions and network co
 - Rust 1.70+
 - Soroban CLI
 - wasm32 target: `rustup target add wasm32-unknown-unknown`
+- rustfmt and clippy: `rustup component add rustfmt clippy`
 
 ### Testing
 ```bash
 cd <contract-dir>
 cargo test
 ```
+
+### Formatting and linting
+
+CI enforces both of these across the `contracts/` workspace (formatting style is set in
+`rustfmt.toml`). Run them from the `contracts/` directory before pushing:
+
+```bash
+cd contracts
+cargo fmt --all            # apply formatting
+cargo fmt --all -- --check # verify formatting (what CI runs)
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+```
+
+`integration-tests/` is not a workspace member, so run its lints separately:
+`cd integration-tests && cargo clippy --all-targets -- -D warnings`.
 
 ### Building for Production
 ```bash

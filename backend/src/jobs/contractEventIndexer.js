@@ -13,10 +13,13 @@
 const db = require('../db');
 const StellarSdk = require('@stellar/stellar-sdk');
 const logger = require('../utils/logger');
+const { notifyOps } = require('../utils/alerting');
+const { contractIndexerLagLedgers } = require('../utils/metrics');
+const { getContractState } = require('../services/contractState');
 
 const horizonUrl = process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org';
 const horizonServer = new StellarSdk.Horizon.Server(horizonUrl);
-const { rpcUrl: sorobanRpc } = require('../config/soroban');
+const { rpcUrl: sorobanRpc, getRpc } = require('../config/soroban');
 
 // Configuration
 const POLL_INTERVAL = parseInt(process.env.CONTRACT_EVENT_POLL_INTERVAL || '30000'); // 30 seconds
@@ -169,14 +172,27 @@ async function updateIndexerState(contractId, lastLedger, gaps = []) {
 }
 
 /**
+ * Ledger range the RPC still retains. Events below oldestLedger are no longer
+ * served by the RPC and cannot be recovered through getEvents.
+ */
+async function getRetainedLedgerRange() {
+  const health = await getRpc().getHealth();
+  return {
+    latestLedger: Number(health.latestLedger),
+    oldestLedger: Number(health.oldestLedger),
+  };
+}
+
+/**
  * Fetch contract events from Soroban RPC
- * Uses the getEvents() method to retrieve indexed events
+ * Uses the getEvents() method to retrieve indexed events.
+ * Errors propagate: an RPC failure must not look like "no events", or the
+ * cursor would advance past events that were never read.
  */
 async function fetchContractEvents(contractId, startLedger = 0, limit = BATCH_SIZE) {
   try {
-    // For Soroban RPC, we fetch events using the events endpoint
-    // This would call the Soroban RPC service for event polling
-    const response = await fetch(`${sorobanRpc}/events`, {
+    // Soroban RPC serves JSON-RPC at its root path
+    const response = await fetch(sorobanRpc, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -211,7 +227,7 @@ async function fetchContractEvents(contractId, startLedger = 0, limit = BATCH_SI
       contractId,
       error: err.message
     });
-    return [];
+    throw err;
   }
 }
 
@@ -434,6 +450,55 @@ async function persistMultisigEvent({ contractId, contractName, eventType, event
   }
 }
 
+async function setIndexerStatus(contractId, status) {
+  await db.query(
+    `UPDATE contract_event_indexer_state
+     SET indexer_status = $1, last_update = NOW()
+     WHERE contract_id = $2`,
+    [status, contractId]
+  );
+}
+
+/**
+ * Re-read live contract state through the RPC getters after events below the
+ * retention window were lost. Requires an RPC read: the event-log fallback in
+ * getContractState is the stale data this recovery is meant to replace.
+ * Per-entity rows (escrows, disputes) are not rebuilt here yet; see the runbook.
+ */
+async function reconcileContractState(contractId, contractName) {
+  const live = await getContractState(contractId);
+  if (live.source !== 'rpc') {
+    throw new Error('Live contract state not available from RPC; reconciliation deferred');
+  }
+  logger.warn('Reconciled contract state from RPC getters', { contractId, contractName, state: live });
+  return live;
+}
+
+/**
+ * The cursor is behind the RPC's oldest retained ledger, so events in between
+ * are unrecoverable from getEvents. Alert once, mark the contract as 'gap',
+ * reconcile from live state, then move the cursor to the oldest retained ledger.
+ * If reconciliation throws, the status stays 'gap' and the next run retries it
+ * without re-alerting.
+ */
+async function recoverFromRetentionGap(contractId, contractName, state, cursor, oldestLedger) {
+  if (state.indexer_status !== 'gap') {
+    await setIndexerStatus(contractId, 'gap');
+    await notifyOps('Contract event indexer gap beyond RPC retention window', {
+      contractId,
+      contractName,
+      cursor,
+      oldestLedger,
+      missed_ledgers: oldestLedger - cursor - 1,
+    });
+  }
+
+  await reconcileContractState(contractId, contractName);
+  await updateIndexerState(contractId, oldestLedger - 1, []);
+  await setIndexerStatus(contractId, 'ok');
+  logger.warn('Contract event indexer recovered from retention gap', { contractId, contractName, oldestLedger });
+}
+
 /**
  * Index contract events into the database
  */
@@ -443,10 +508,21 @@ async function indexContractEvents(contractId, contractName = null) {
 
     // Initialize or get existing state
     const state = await getIndexerState(contractId);
-    let startLedger = state.last_indexed_ledger + 1;
+    const { latestLedger, oldestLedger } = await getRetainedLedgerRange();
+    let cursor = Number(state.last_indexed_ledger);
 
-    // Check for gaps and attempt recovery
-    const gaps = state.gaps ? JSON.parse(state.gaps) : [];
+    if (cursor === 0) {
+      // Never indexed: start from the oldest ledger the RPC still retains
+      cursor = oldestLedger - 1;
+    } else if (cursor + 1 < oldestLedger) {
+      await recoverFromRetentionGap(contractId, contractName, state, cursor, oldestLedger);
+      cursor = oldestLedger - 1;
+    }
+
+    // Check for gaps and attempt recovery. Gaps below the retained range are unrecoverable.
+    const storedGaps = Array.isArray(state.gaps) ? state.gaps : JSON.parse(state.gaps || '[]');
+    const gaps = storedGaps.filter((g) => g >= oldestLedger);
+    let startLedger = cursor + 1;
     if (gaps.length > 0) {
       logger.info('Detected ledger gaps, attempting recovery', {
         contractId,
@@ -455,11 +531,22 @@ async function indexContractEvents(contractId, contractName = null) {
       startLedger = Math.min(...gaps);
     }
 
-    // Fetch events from Soroban
+    if (startLedger > latestLedger) {
+      // Already at the RPC head; nothing to fetch yet
+      contractIndexerLagLedgers.set({ contract: contractName || contractId }, Math.max(0, latestLedger - cursor));
+      return { indexed: 0, errors: 0 };
+    }
+
+    // Fetch events from Soroban (throws on RPC failure, leaving the cursor unchanged)
     const events = await fetchContractEvents(contractId, startLedger);
+
+    // getEvents returns fewer than `limit` events only after scanning through the head
+    const scannedToHead = events.length < BATCH_SIZE;
 
     if (events.length === 0) {
       logger.info('No new events found for contract', { contractId });
+      await updateIndexerState(contractId, Math.max(cursor, latestLedger), []);
+      contractIndexerLagLedgers.set({ contract: contractName || contractId }, 0);
       return { indexed: 0, errors: 0 };
     }
 
@@ -468,7 +555,7 @@ async function indexContractEvents(contractId, contractName = null) {
     // Insert events into database
     let indexed = 0;
     let errors = 0;
-    let maxLedger = state.last_indexed_ledger;
+    let maxLedger = cursor;
     let newGaps = [...gaps];
 
     for (const rawEvent of events) {
@@ -549,8 +636,13 @@ async function indexContractEvents(contractId, contractName = null) {
       }
     }
 
+    // A short batch has been read through the head, so nothing is missing up to it
+    const caughtUpTo = scannedToHead ? Math.max(maxLedger, latestLedger) : maxLedger;
+    if (scannedToHead) newGaps = [];
+
     // Update state
-    await updateIndexerState(contractId, maxLedger, newGaps.slice(0, MAX_LEDGER_GAP));
+    await updateIndexerState(contractId, caughtUpTo, newGaps.slice(0, MAX_LEDGER_GAP));
+    contractIndexerLagLedgers.set({ contract: contractName || contractId }, Math.max(0, latestLedger - caughtUpTo));
 
     const result = { indexed, errors, gaapFilled: gaps.length - newGaps.length };
     logger.info('Event indexing completed', { contractId, ...result });
