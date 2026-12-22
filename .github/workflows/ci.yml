@@ -448,14 +448,9 @@ jobs:
       run: cargo clippy --workspace --all-targets -- -D warnings
 
     - name: Audit dependencies (contracts)
-      # continue-on-error: known-advisory triage hasn't happened yet; informational for now
-      continue-on-error: true
       run: |
         cargo install cargo-audit --locked
-        for manifest in contracts/*/Cargo.toml; do
-          echo "=== Audit $(dirname "$manifest")/ ==="
-          cargo audit --file "$(dirname "$manifest")/Cargo.lock" || true
-        done
+        cargo audit --file contracts/Cargo.lock
 
   # Drift detection: regenerating the typed contract bindings from the contract
   # sources must produce exactly what is committed under

@@ -261,7 +261,7 @@ pub enum EscrowStatus {
     UnderDispute,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[contracttype]
 pub enum DataKey {
     Admin,
@@ -270,6 +270,8 @@ pub enum DataKey {
     AccumulatedFees,
     RetentionPeriodSecs,
     Escrow(u64),
+    SenderEscrows(Address),
+    AgentEscrows(Address),
     KycContractAddress,
     DisputeContractAddress,
     ContractVersion,
@@ -661,6 +663,50 @@ impl EscrowContract {
             .persistent()
             .set(&DataKey::Escrow(next_id), &escrow);
         bump_persistent(&env, &DataKey::Escrow(next_id));
+
+        let sender_key = DataKey::SenderEscrows(sender.clone());
+        let mut sender_escrows: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&sender_key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        sender_escrows.push_back(next_id);
+        env.storage().persistent().set(&sender_key, &sender_escrows);
+        bump_persistent(&env, &sender_key);
+
+        let agent_key = DataKey::AgentEscrows(escrow_params.agent.clone());
+        let mut agent_escrows: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&agent_key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        agent_escrows.push_back(next_id);
+        env.storage().persistent().set(&agent_key, &agent_escrows);
+        bump_persistent(&env, &agent_key);
+
+        let mut sender_escrows: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::SenderEscrows(sender.clone()))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        sender_escrows.push_back(next_id);
+        let sender_key = DataKey::SenderEscrows(sender.clone());
+        env.storage()
+            .persistent()
+            .set(&sender_key, &sender_escrows);
+        bump_persistent(&env, &sender_key);
+
+        let mut agent_escrows: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::AgentEscrows(agent.clone()))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        agent_escrows.push_back(next_id);
+        let agent_key = DataKey::AgentEscrows(agent);
+        env.storage()
+            .persistent()
+            .set(&agent_key, &agent_escrows);
+        bump_persistent(&env, &agent_key);
 
         token::Client::new(&env, &usdc_address).transfer(
             &sender,
@@ -1401,6 +1447,80 @@ impl EscrowContract {
             .persistent()
             .get(&DataKey::Escrow(escrow_id))
             .unwrap_or_else(|| panic_with_error!(env, Error::EscrowNotFound))
+    }
+
+    /// Get paginated escrow IDs created by a sender.
+    pub fn get_escrows_for_sender(
+        env: Env,
+        sender: Address,
+        start: u32,
+        limit: u32,
+    ) -> soroban_sdk::Vec<u64> {
+        bump_instance(&env);
+        let key = DataKey::SenderEscrows(sender);
+        let ids: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        bump_persistent(&env, &key);
+        let cap = afripay_types::clamp_limit(limit);
+        let total = ids.len();
+        let actual_start = start.min(total);
+        let actual_end = actual_start.saturating_add(cap).min(total);
+        let mut result = soroban_sdk::Vec::new(&env);
+        for i in actual_start..actual_end {
+            if let Some(id) = ids.get(i) {
+                result.push_back(id);
+            }
+        }
+        result
+    }
+
+    /// Get paginated escrow IDs assigned to an agent.
+    pub fn get_escrows_for_agent(
+        env: Env,
+        agent: Address,
+        start: u32,
+        limit: u32,
+    ) -> soroban_sdk::Vec<u64> {
+        bump_instance(&env);
+        let key = DataKey::AgentEscrows(agent);
+        let ids: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        bump_persistent(&env, &key);
+        let cap = afripay_types::clamp_limit(limit);
+        let total = ids.len();
+        let actual_start = start.min(total);
+        let actual_end = actual_start.saturating_add(cap).min(total);
+        let mut result = soroban_sdk::Vec::new(&env);
+        for i in actual_start..actual_end {
+            if let Some(id) = ids.get(i) {
+                result.push_back(id);
+            }
+        }
+        result
+    }
+
+    pub fn get_escrows_by_sender(
+        env: Env,
+        sender: Address,
+        start: u32,
+        limit: u32,
+    ) -> soroban_sdk::Vec<u64> {
+        Self::get_escrows_for_sender(env, sender, start, limit)
+    }
+
+    pub fn get_escrows_by_agent(
+        env: Env,
+        agent: Address,
+        start: u32,
+        limit: u32,
+    ) -> soroban_sdk::Vec<u64> {
+        Self::get_escrows_for_agent(env, agent, start, limit)
     }
 
     pub fn get_accumulated_fees(env: Env) -> i128 {
