@@ -27,6 +27,8 @@ NC='\033[0m'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACTS_DIR="$(dirname "$SCRIPT_DIR")"
+# shellcheck source=changelog-check.sh
+source "$SCRIPT_DIR/changelog-check.sh"
 NETWORK="${STELLAR_NETWORK:-testnet}"
 CLI="${SOROBAN_CLI:-stellar}"
 VALID_CONTRACTS="escrow agent-escrow dispute-resolution fee-distributor kyc-attestation loyalty-token multisig-approval recurring-payments savings-vault"
@@ -57,6 +59,18 @@ invoke() {
   "$CLI" contract invoke --id "$id" --source "$SOROBAN_ADMIN_KEYPAIR" --network "$NETWORK" -- "$@"
 }
 
+# Prints the built WASM's SHA-256 and compares it with the changelog entry for
+# this contract's CONTRACT_VERSION. Warns on mismatch; never aborts the build.
+check_release_hash() {
+  local contract=$1 wasm=$2 version hash
+  version=$(contract_version "$CONTRACTS_DIR/$contract") || {
+    log_info "WARNING: could not read CONTRACT_VERSION for $contract; changelog not checked"
+    return 0
+  }
+  hash=$(sha256sum "$wasm" | awk '{print $1}')
+  check_changelog "$CONTRACTS_DIR/CHANGELOG.md" "$contract" "$version" "$hash"
+}
+
 build_contract() {
   local dir="$CONTRACTS_DIR/$1"
   [ -d "$dir" ] || log_error "Contract directory not found: $dir"
@@ -66,6 +80,7 @@ build_contract() {
   wasm=$(ls "$dir"/target/wasm32-unknown-unknown/release/*.wasm 2>/dev/null | head -1)
   [ -f "$wasm" ] || log_error "WASM build failed for $1"
   log_success "Contract built: $wasm"
+  check_release_hash "$1" "$wasm"
   echo "$wasm"
 }
 

@@ -232,20 +232,11 @@ async function withFallback(fn, operation = 'unknown') {
 // ---------------------------------------------------------------------------
 
 function encryptPrivateKey(secretKey) {
-  const key = Buffer.from(process.env.ENCRYPTION_KEY, 'utf8').slice(0, 32);
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
-  const encrypted = Buffer.concat([cipher.update(secretKey, 'utf8'), cipher.final()]);
-  return iv.toString('hex') + ':' + encrypted.toString('hex');
+  return encryptVersioned(secretKey);
 }
 
 function decryptPrivateKey(encryptedKey) {
-  const [ivHex, encryptedHex] = encryptedKey.split(':');
-  const key = Buffer.from(process.env.ENCRYPTION_KEY, 'utf8').slice(0, 32);
-  const iv = Buffer.from(ivHex, 'hex');
-  const encrypted = Buffer.from(encryptedHex, 'hex');
-  const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
-  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+  return decryptVersioned(encryptedKey);
 }
 
 // ---------------------------------------------------------------------------

@@ -70,6 +70,7 @@ function getRateLimiterStatus() {
   return {
     auth: degradedState.has('auth') ? 'memory-fallback' : 'redis',
     payment: degradedState.has('payment') ? 'memory-fallback' : 'redis',
+    'batch-preview': degradedState.has('batch-preview') ? 'memory-fallback' : 'redis',
     read: degradedState.has('read') ? 'memory-fallback' : 'redis',
     admin: degradedState.has('admin') ? 'memory-fallback' : 'redis',
     'email-send-ip': degradedState.has('email-send-ip') ? 'memory-fallback' : 'redis',
@@ -227,6 +228,23 @@ const paymentLimiter = rateLimit({
     res.status(429).json({ error: 'Payment rate limit exceeded. Please slow down.' });
   },
 });
+
+// Batch payment dry-run preview: 20 req/min per authenticated user. Preview is
+// read-only but does per-row network lookups, so it gets its own bucket and
+// never shares the state-changing paymentLimiter budget.
+const batchPreviewLimiter = tagLimiter(rateLimit({
+  windowMs: WINDOW_1MIN,
+  max: 20,
+  keyGenerator: makeKeyByUser,
+  store: new RedisStore(WINDOW_1MIN, 'batch-preview'),
+  standardHeaders: false,
+  legacyHeaders: false,
+  handler(req, res, next, options) {
+    onLimitReached(req, res, options);
+    makeHeaders(req, res, { limit: options.max, remaining: 0, resetTime: new Date(Date.now() + options.windowMs) });
+    res.status(429).json({ error: 'Too many batch preview requests. Please slow down.' });
+  },
+}));
 
 // Balance/read endpoints: 60 req/min per authenticated user
 const readLimiter = rateLimit({
@@ -495,6 +513,7 @@ async function resetExportFailures(userId) {
 module.exports = {
   authLimiter,
   paymentLimiter,
+  batchPreviewLimiter,
   readLimiter,
   exportKeyLimiter,
   phoneOtpLimiter,

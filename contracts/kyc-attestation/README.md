@@ -11,7 +11,8 @@ The contract enforces three-tier KYC levels:
 
 ## Access Control
 
-- `attest`, `revoke`, `batch_revoke`, `migrate` — admin only
+- `attest`, `revoke`, `batch_revoke`, `batch_revoke_all_tiers`, `migrate` — admin only
+- `batch_revoke(admin, Vec<(Address, KycTier)>)` revokes specific tiers; `batch_revoke_all_tiers(admin, Vec<Address>)` revokes every tier for each user. Both accept at most `MAX_BATCH_SIZE` (50) entries and fail with `Error::BatchTooLarge` (`Error(Contract, #1)`) above that
 - `is_verified`, `is_valid_and_unexpired`, `get_attestation` — public
 - `get_highest_tier` — public
 
@@ -51,7 +52,7 @@ Notes for consumers:
 - `is_renewal` distinguishes a fresh attestation from a renewal of an existing one.
 - `kyc_hash` is the SHA-256 commitment to the KYC evidence; auditors can prove which evidence hash was attested at a given time from the event log alone.
 - `revocation_count` lets indexers track repeat revocations per user.
-- `kyc_batch_revoked` is emitted once per batch call (`revoke_batch` / `batch_revoke`); per-user details are available from the corresponding `kyc_revoked` events.
+- `kyc_batch_revoked` is emitted once per batch call (`batch_revoke` / `batch_revoke_all_tiers`); both paths emit the same events: `kyc_revoked` and `AttestationRevoked` per revoked record, then `kyc_batch_revoked` and `BatchRevocationCompleted`; per-user details are available from the corresponding `kyc_revoked` events.
 
 The backend `contractEventIndexer.js` is updated in a linked backend issue to consume this schema.
 

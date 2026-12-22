@@ -2,9 +2,9 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import TransactionDetail from '../TransactionDetail';
-import api from '../../utils/api';
+import api from '../../api/client';
 
-jest.mock('../../utils/api');
+jest.mock('../../api/client');
 jest.mock('../../context/CurrencyContext', () => ({ useCurrency: () => ({ displayCurrency: 'NGN' }) }));
 
 const renderAt = (path) => render(
@@ -16,6 +16,24 @@ const renderAt = (path) => render(
 );
 
 describe('TransactionDetail (FE-205)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('shows a loading state while the transaction is being fetched', async () => {
+    let resolveRequest;
+    api.get.mockImplementation(() => new Promise((resolve) => {
+      resolveRequest = resolve;
+    }));
+
+    renderAt('/history/tx-1');
+
+    expect(screen.getByText(/loading/i)).toBeInTheDocument();
+
+    resolveRequest({ data: { contacts: [] } });
+    await screen.findByText('Transaction not found');
+  });
+
   test('renders a transaction the user is party to', async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/payments/')) {

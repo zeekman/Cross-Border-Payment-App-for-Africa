@@ -12,6 +12,7 @@ const historyQueryValidators = require("../validators/historyQueryValidators");
 const {
   send,
   sendBatch,
+  previewBatch,
   history,
   exportCSV,
   estimateFee,
@@ -111,6 +112,29 @@ router.post("/send", paymentLimiter, paymentSendValidators, validate, idempotenc
 
 /**
  * POST /api/payments/batch
+ * @protected @idempotent
+ */
+const batchPreviewLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => req.user?.userId || req.ip,
+  message: { error: "Too many batch preview requests. Limit: 20 per minute." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/**
+ * POST /api/payments/batch/preview
+ * Dry-run preview of a batch payout. Makes no state changes.
+ * @protected
+ */
+router.post("/batch/preview", batchPreviewLimiter, paymentBatchValidators, validate, previewBatch);
+
+/**
+ * POST /api/payments/batch
+ * Accepts an optional `preview_id` (from /batch/preview). If the preview
+ * conditions have drifted significantly (e.g. fee changed beyond the allowed
+ * threshold), the batch is rejected with 409.
  * @protected @idempotent
  */
 router.post("/batch", paymentBatchValidators, validate, idempotency, requireStepUp, sendBatch);

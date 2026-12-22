@@ -965,10 +965,10 @@ fn test_batch_revoked_event_payload() {
     let mut users = soroban_sdk::Vec::new(&env);
     users.push_back(user1.clone());
     users.push_back(user2.clone());
-    client.revoke_batch(&admin, &users);
+    client.batch_revoke_all_tiers(&admin, &users);
 
     let events = env.events().all();
-    let (_, topics, data) = events.last().expect("no events published");
+    let (_, topics, data) = events.get(events.len() - 2).expect("no events published");
     assert_eq!(topics.len(), 1);
     let name = Symbol::try_from_val(&env, &topics.get(0).unwrap()).unwrap();
     assert_eq!(name, Symbol::new(&env, "kyc_batch_revoked"));

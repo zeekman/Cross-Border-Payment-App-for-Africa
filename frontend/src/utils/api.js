@@ -3,19 +3,23 @@ import toast from 'react-hot-toast';
 import { enqueuePayment } from './offlineDB';
 import { tokenStore } from '../context/AuthContext';
 
-// FE-130: Normalise the base URL so both http://localhost:5000 and
-// http://localhost:5000/api are accepted.  The canonical form used by api.js
-// is always …/api (no trailing slash), so a missing path suffix is appended
-// and a stray trailing slash is stripped at the same time.
+// FE-130 / #1676: Normalise the base URL so http://localhost:5000,
+// http://localhost:5000/api and http://localhost:5000/api/v1 are all accepted.
+// The canonical form used by api.js is always …/api/v1 (no trailing slash), so
+// a missing version segment is appended and a stray trailing slash is stripped
+// at the same time.  The unversioned /api prefix remains a deprecated alias on
+// the backend, but the frontend always talks to the versioned API.
 function normaliseBaseUrl(raw) {
-  let url = (raw || 'http://localhost:5000/api').replace(/\/+$/, '');
-  if (!url.endsWith('/api')) {
+  let url = (raw || 'http://localhost:5000/api/v1').replace(/\/+$/, '');
+  if (url.endsWith('/api')) {
+    url = `${url}/v1`;
+  } else if (!url.endsWith('/api/v1')) {
     // eslint-disable-next-line no-console
     console.warn(
-      `[AfriPay] REACT_APP_API_URL "${url}" does not end with /api — appending it. ` +
-        'Update CI and .env files to use the full path (e.g. http://localhost:5000/api).',
+      `[AfriPay] REACT_APP_API_URL "${url}" does not end with /api/v1 — appending it. ` +
+        'Update CI and .env files to use the full path (e.g. http://localhost:5000/api/v1).',
     );
-    url = `${url}/api`;
+    url = `${url}/api/v1`;
   }
   return url;
 }
@@ -38,6 +42,18 @@ const refreshClient = axios.create({
   withCredentials: true,
   timeout,
 });
+
+// The refresh-token cookie is scoped to the API prefix.  When the base URL is
+// versioned (/api/v1) the cookie path must match so the browser sends it on
+// /api/v1/auth/refresh.  Derive the path from the base URL to stay consistent.
+export const API_COOKIE_PATH = (() => {
+  try {
+    const { pathname } = new URL(baseURL, 'http://localhost');
+    return pathname.replace(/\/+$/, '') || '/';
+  } catch {
+    return '/api/v1';
+  }
+})();
 
 // refreshClient also needs the CSRF header for /auth/refresh
 refreshClient.interceptors.request.use((config) => {
