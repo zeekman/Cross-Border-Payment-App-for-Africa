@@ -50,6 +50,8 @@ pub const MAX_BATCH_SIZE: u32 = 50;
 mod test;
 #[cfg(test)]
 mod test_events;
+#[cfg(test)]
+mod test_budget;
 
 // ── TTL policy ────────────────────────────────────────────────────────────────
 //

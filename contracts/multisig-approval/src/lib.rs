@@ -6,6 +6,8 @@ use soroban_sdk::{
 
 #[cfg(test)]
 mod test;
+#[cfg(test)]
+mod test_budget;
 
 const DEFAULT_PROPOSAL_TTL_SECS: u64 = 604_800; // 7 days
 const EXPIRY_SECONDS: u64 = 86_400; // 24 hours
