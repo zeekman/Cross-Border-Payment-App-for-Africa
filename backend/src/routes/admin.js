@@ -33,6 +33,7 @@ const {
   getJobStatus,
   bulkKycUpdate,
   getAuditLogs,
+  getDsarRequests,
   getGeoDenialsReport,
   overrideAmlFlag,
   getAmlOverrides,
@@ -42,6 +43,13 @@ const {
   updateTransactionMonitoringCase,
 } = require('../controllers/adminController');
 const { getDeadLetterNotifications } = require('../controllers/notificationController');
+const {
+  listApprovals,
+  approveProposal,
+  rejectProposal,
+  executeProposal,
+  linkSigner,
+} = require('../controllers/multisigApprovalController');
 const {
   VALID_STATUSES: SUPPORT_STATUSES,
   adminListTickets,
@@ -56,6 +64,11 @@ const {
   listHistory,
   previewFeeConfigChange,
 } = require('../controllers/feeConfigController');
+const {
+  listReferralReviews,
+  approveReferralReview,
+  rejectReferralReview,
+} = require('../controllers/referralReviewController');
 
 const validate = (req, res, next) => {
   const errors = validationResult(req);
@@ -119,6 +132,25 @@ router.post('/clawback',
   validate,
   clawback
 );
+
+/**
+ * Multisig approvals for high-value operations (issue #1642).
+ * Clawback and above-threshold issuance are proposed on the multisig-approval contract
+ * and execute only after quorum. Approvals are signatures over the on-chain proposal hash.
+ */
+router.put(
+  '/approvals/signer',
+  [
+    body('signer_address').notEmpty().withMessage('signer_address is required'),
+    body('signature').notEmpty().withMessage('signature is required'),
+  ],
+  validate,
+  linkSigner
+);
+router.get('/approvals', listApprovals);
+router.post('/approvals/:id/approve', [param('id').isInt({ min: 1 })], validate, approveProposal);
+router.post('/approvals/:id/reject', [param('id').isInt({ min: 1 })], validate, rejectProposal);
+router.post('/approvals/:id/execute', [param('id').isInt({ min: 1 })], validate, executeProposal);
 
 router.post(
   '/kyc/:userId/approve',
@@ -292,6 +324,7 @@ router.get('/notifications/dead-letter', getDeadLetterNotifications);
 // Immutable Audit Log (#698)
 // ---------------------------------------------------------------------------
 router.get('/audit-logs', getAuditLogs);
+router.get('/dsar-requests', getDsarRequests);
 router.get('/compliance/geo-denials', getGeoDenialsReport);
 
 /**
@@ -694,6 +727,41 @@ router.post(
   [supportTicketId, body('body').trim().notEmpty().isLength({ max: 5000 })],
   validate,
   adminAddMessage
+);
+
+// ---------------------------------------------------------------------------
+// Referral Fraud Review Queue (#1680)
+// ---------------------------------------------------------------------------
+router.get(
+  '/referrals/reviews',
+  [
+    require('express-validator').query('limit').optional().isInt({ min: 1, max: 200 }),
+    require('express-validator').query('offset').optional().isInt({ min: 0 }),
+  ],
+  validate,
+  listReferralReviews
+);
+
+router.post(
+  '/referrals/reviews/:id/approve',
+  adminLimiter,
+  [param('id').isUUID().withMessage('id must be a valid UUID')],
+  validate,
+  approveReferralReview
+);
+
+router.post(
+  '/referrals/reviews/:id/reject',
+  adminLimiter,
+  [
+    param('id').isUUID().withMessage('id must be a valid UUID'),
+    body('reason')
+      .isString().withMessage('reason is required')
+      .trim()
+      .isLength({ min: 1, max: 500 }).withMessage('reason must be 1-500 characters'),
+  ],
+  validate,
+  rejectReferralReview
 );
 
 module.exports = router;

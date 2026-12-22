@@ -180,6 +180,98 @@ function decryptDocument(ciphertext, meta) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
+// ---------------------------------------------------------------------------
+// Versioned keyring encryption for custodial secret keys (issue #1653)
+//
+// Ciphertext format: "v{n}:{iv}:{tag}:{data}" (base64 iv/tag/data, AES-256-GCM).
+// Legacy records (no "v{n}:" prefix) are treated as v1 and decrypted with the
+// legacy AES-256-CBC scheme (deriveAesKey + "<iv_hex>:<ciphertext_hex>").
+//
+// Keyring env vars:
+//   ENCRYPTION_KEYS       - comma-separated "n:<secret>" pairs, e.g. "1:abc,2:def"
+//   ENCRYPTION_ACTIVE_KEY - version number used for new encryptions (default: max)
+// ---------------------------------------------------------------------------
+
+const VERSIONED_RE = /^v(\d+):([^:]+):([^:]+):([^:]+)$/;
+
+function parseKeyring(env = process.env) {
+  const raw = env.ENCRYPTION_KEYS;
+  const keys = new Map();
+  if (raw && raw.trim()) {
+    for (const entry of raw.split(',')) {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+      const idx = trimmed.indexOf(':');
+      if (idx <= 0) {
+        throw new Error('ENCRYPTION_KEYS entries must be "version:secret" pairs');
+      }
+      const version = Number(trimmed.slice(0, idx));
+      const secret = trimmed.slice(idx + 1);
+      if (!Number.isInteger(version) || version < 1) {
+        throw new Error('ENCRYPTION_KEYS version must be a positive integer');
+      }
+      if (!secret || secret.length < 16) {
+        throw new Error(`ENCRYPTION_KEYS entry for version ${version} is too short`);
+      }
+      if (keys.has(version)) {
+        throw new Error(`ENCRYPTION_KEYS has duplicate version ${version}`);
+      }
+      keys.set(version, crypto.createHash('sha256').update(secret, 'utf8').digest());
+    }
+  }
+  // Legacy single-key deployments: ENCRYPTION_KEY is treated as version 1.
+  if (!keys.has(1) && env.ENCRYPTION_KEY) {
+    keys.set(1, deriveAesKey(env.ENCRYPTION_KEY));
+  }
+  if (keys.size === 0) {
+    throw new Error('No encryption keys configured (set ENCRYPTION_KEYS or ENCRYPTION_KEY)');
+  }
+  let active = env.ENCRYPTION_ACTIVE_KEY ? Number(env.ENCRYPTION_ACTIVE_KEY) : Math.max(...keys.keys());
+  if (!Number.isInteger(active) || !keys.has(active)) {
+    throw new Error(`ENCRYPTION_ACTIVE_KEY (${env.ENCRYPTION_ACTIVE_KEY}) is not present in ENCRYPTION_KEYS`);
+  }
+  return { keys, active };
+}
+
+function validateKeyring(env = process.env) {
+  return parseKeyring(env);
+}
+
+function encryptVersioned(plaintext, env = process.env) {
+  const { keys, active } = parseKeyring(env);
+  const key = keys.get(active);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv(GCM_ALGORITHM, key, iv);
+  const data = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v${active}:${iv.toString('base64')}:${tag.toString('base64')}:${data.toString('base64')}`;
+}
+
+function decryptVersioned(ciphertext, env = process.env) {
+  const { keys } = parseKeyring(env);
+  const match = VERSIONED_RE.exec(ciphertext);
+  if (!match) {
+    // Legacy record: AES-256-CBC with ENCRYPTION_KEY (treated as v1).
+    return decryptAesCbc(ciphertext, env.ENCRYPTION_KEY);
+  }
+  const version = Number(match[1]);
+  const key = keys.get(version);
+  if (!key) {
+    throw new Error(`No encryption key configured for ciphertext version ${version}`);
+  }
+  const iv = Buffer.from(match[2], 'base64');
+  const tag = Buffer.from(match[3], 'base64');
+  const data = Buffer.from(match[4], 'base64');
+  const decipher = crypto.createDecipheriv(GCM_ALGORITHM, key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+}
+
+function ciphertextVersion(ciphertext) {
+  const match = VERSIONED_RE.exec(ciphertext);
+  return match ? Number(match[1]) : 1;
+}
+
 module.exports = {
   // AES-256-GCM envelope (KYC documents)
   encryptDocument,
@@ -192,4 +284,10 @@ module.exports = {
   deriveAesKey,
   encryptAesCbc,
   decryptAesCbc,
+  // Versioned keyring (custodial secret keys)
+  parseKeyring,
+  validateKeyring,
+  encryptVersioned,
+  decryptVersioned,
+  ciphertextVersion,
 };

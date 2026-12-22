@@ -6,7 +6,8 @@ const { createWallet, encryptPrivateKey, addTrustline } = require('../services/s
 const audit = require('../services/audit');
 const logger = require('../utils/logger');
 const { hashPIN, comparePIN, validatePIN, checkPINStrength } = require('../services/pin');
-const { sendVerificationEmail, sendPasswordResetEmail, sendBackupCodeWarningEmail, sendEmailChangeRequestedNotice } = require('../services/email');
+const { sendVerificationEmail, sendPasswordResetEmail, sendBackupCodeWarningEmail, sendEmailChangeRequestedNotice, sendPasswordResetNotificationEmail } = require('../services/email');
+const { validatePassword, checkBreachedPassword } = require('../utils/passwordPolicy');
 const { generateSecret, verifyToken, getTokenCounter, generateBackupCodes, useBackupCode, hashBackupCode, verifyBackupCode } = require('../services/twofa');
 const {
   COOKIE_NAME,
@@ -35,11 +36,16 @@ const {
 const { scheduleTrustlineRetry } = require('../jobs/trustlineRetry');
 
 const { sendOTP } = require('../services/sms');
+const { notify } = require('../services/notify');
 const { recordSession, invalidateOtherSessions } = require('./sessionController');
+const { recordSession, invalidateOtherSessions, revokeAllUserSessions } = require('./sessionController');
 const { disconnectJti, disconnectUser } = require('../services/socketRegistry');
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours — email verification tokens
-const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000; // 30 minutes — password reset tokens
+// Minimum time the forgot-password response takes, so existing and
+// non-existing emails are indistinguishable by timing.
+const FORGOT_PASSWORD_MIN_RESPONSE_MS = 150;
 const PHONE_OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const PHONE_OTP_MAX_ATTEMPTS = 5;
 const PHONE_OTP_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -122,24 +128,6 @@ function generatePhoneOTP(userId) {
 // Send log for the per-phone daily cap across accounts (BE-195).
 function recordPhoneOtpSend(userId, phone) {
   return db.query('INSERT INTO phone_otp_sends (user_id, phone) VALUES ($1, $2)', [userId, phone]);
-}
-
-const TRUSTLINE_RETRY_DELAYS_MS = [30_000, 120_000, 300_000]; // 30s, 2m, 5m
-
-function scheduleTrustlineRetry({ publicKey, encryptedSecretKey, userId }, attempt = 0) {
-  if (attempt >= TRUSTLINE_RETRY_DELAYS_MS.length) {
-    logger.warn('USDC trustline retry exhausted', { userId });
-    return;
-  }
-  setTimeout(async () => {
-    try {
-      await addTrustline({ publicKey, encryptedSecretKey, asset: 'USDC' });
-      logger.info('USDC trustline retry succeeded', { userId, attempt });
-    } catch (e) {
-      logger.warn('USDC trustline retry failed', { userId, attempt, error: e.message });
-      scheduleTrustlineRetry({ publicKey, encryptedSecretKey, userId }, attempt + 1);
-    }
-  }, TRUSTLINE_RETRY_DELAYS_MS[attempt]);
 }
 
 /** Strip HTML tags and limit length for safe storage */
@@ -243,11 +231,16 @@ async function register(req, res, next) {
       }
     }
 
-    await sendVerificationEmail(email, raw);
+    // Auth-critical: essential skips preferences so the user can always verify.
+    await notify(userId, 'security_alert', {
+      email: () => sendVerificationEmail(email, raw),
+    }, { essential: true });
 
     if (phone && otpRaw) {
       recordPhoneOtpSend(userId, phone).catch(e => logger.warn('Phone OTP send log failed', { error: e.message }));
-      sendOTP(phone, otpRaw).catch(e => logger.warn('Registration OTP SMS failed', { error: e.message }));
+      notify(userId, 'security_alert', {
+        sms: () => sendOTP(phone, otpRaw),
+      }, { essential: true }).catch(e => logger.warn('Registration OTP SMS failed', { error: e.message }));
     }
     const body = {
       message: 'Account created. Please verify your email and phone number.',
@@ -431,7 +424,9 @@ async function login(req, res, next) {
         );
         if (parseInt(remaining.rows[0].count, 10) < 3) {
           const emailRow = await db.query('SELECT email FROM users WHERE id = $1', [user.id]);
-          sendBackupCodeWarningEmail(emailRow.rows[0].email, parseInt(remaining.rows[0].count, 10)).catch(() => {});
+          notify(user.id, 'security_alert', {
+            email: () => sendBackupCodeWarningEmail(emailRow.rows[0].email, parseInt(remaining.rows[0].count, 10)),
+          }).catch(() => {});
         }
       } else {
         // Device trust token allows skipping TOTP on a previously trusted device.
@@ -543,7 +538,9 @@ async function resendVerification(req, res, next) {
         'UPDATE users SET verification_token = $1, token_expires_at = $2 WHERE id = $3',
         [hashed, expiresAt, found.rows[0].id]
       ))
-      .then(() => sendVerificationEmail(email, raw))
+      .then(() => notify(found.rows[0].id, 'security_alert', {
+        email: () => sendVerificationEmail(email, raw),
+      }, { essential: true }))
       .catch((err) => logger.warn('resendVerification background task failed', { error: err.message }));
   } catch (err) {
     next(err);
@@ -757,7 +754,9 @@ async function resendPhoneOTP(req, res, next) {
     const resendAvailableAt = new Date(sentAt + PHONE_OTP_RESEND_COOLDOWN_MS).toISOString();
 
     try {
-      await sendOTP(user.phone, otpRaw);
+      await notify(userId, 'security_alert', {
+        sms: () => sendOTP(user.phone, otpRaw),
+      }, { essential: true });
     } catch (smsErr) {
       logger.warn('Phone OTP resend SMS failed', { userId, error: smsErr.message });
       return res.status(502).json({
@@ -1187,29 +1186,52 @@ async function refresh(req, res, next) {
 async function forgotPassword(req, res, next) {
   try {
     const email = req.body.email;
-    const found = await db.query('SELECT id FROM users WHERE email = $1', [email]);
+    const startedAt = Date.now();
+    const found = await db.query('SELECT id, phone FROM users WHERE email = $1', [email]);
 
-    // Respond immediately regardless of whether the email exists.
-    // All DB writes and email sending happen asynchronously after the response,
-    // so both code paths return at the same time (no timing-based enumeration).
-    res.status(200).json(FORGOT_PASSWORD_MESSAGE);
+    // Always return the same body and take at least the same amount of time,
+    // whether or not the account exists (no enumeration via body or timing).
+    const respond = () => {
+      const elapsed = Date.now() - startedAt;
+      const delay = Math.max(0, FORGOT_PASSWORD_MIN_RESPONSE_MS - elapsed);
+      setTimeout(() => res.status(200).json(FORGOT_PASSWORD_MESSAGE), delay);
+    };
 
-    if (found.rows.length === 0) return;
+    if (found.rows.length === 0) {
+      respond();
+      return;
+    }
 
-    const userId = found.rows[0].id;
+    const { id: userId, phone } = found.rows[0];
     const raw = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(raw).digest('hex');
     const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
 
-    // Fire-and-forget: errors are swallowed to avoid leaking info via error responses
+    // Invalidate any previously issued unused tokens before storing the new hash.
+    // Only the SHA-256 hash is persisted — the raw token never touches the DB.
+    await db.query('DELETE FROM password_reset_tokens WHERE user_id = $1 AND used_at IS NULL', [userId]);
+    await db.query(
+      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
+      [userId, tokenHash, expiresAt]
+    );
+
+    audit.log(userId, 'password_reset_requested', req.ip, req.headers['user-agent']);
+
+    // Email delivery happens in the background so it cannot skew response timing.
     Promise.resolve()
       .then(() => db.query('DELETE FROM password_reset_tokens WHERE user_id = $1 AND used_at IS NULL', [userId]))
       .then(() => db.query(
         `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
         [userId, tokenHash, expiresAt]
       ))
-      .then(() => sendPasswordResetEmail(email, raw))
+      .then(() => notify(userId, 'security_alert', {
+        email: () => sendPasswordResetEmail(email, raw),
+      }, { essential: true }))
       .catch((err) => logger.warn('forgotPassword background task failed', { error: err.message }));
+      .then(() => sendPasswordResetEmail(email, raw))
+      .catch((err) => logger.warn('forgotPassword email task failed', { error: err.message }));
+
+    respond();
   } catch (err) {
     next(err);
   }
@@ -1222,31 +1244,76 @@ async function resetPassword(req, res, next) {
       return res.status(400).json({ error: 'Reset token is required' });
     }
 
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const found = await db.query(
-      `SELECT id, user_id FROM password_reset_tokens
-       WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()`,
-      [tokenHash]
-    );
-
-    if (found.rows.length === 0) {
-      return res.status(400).json({ error: 'Invalid or expired reset token' });
+    // Validate the new password against the shared policy (including breached
+    // password checks when configured) before consuming the token.
+    const policy = validatePassword(password);
+    if (!policy.valid) {
+      return res.status(400).json({
+        error: policy.errors?.[0] || 'Password does not meet policy requirements',
+        code: 'WEAK_PASSWORD',
+        errors: policy.errors,
+      });
+    }
+    const breached = await checkBreachedPassword(password);
+    if (breached) {
+      return res.status(400).json({
+        error: 'This password has appeared in a data breach. Please choose a different one.',
+        code: 'BREACHED_PASSWORD',
+      });
     }
 
-    const { user_id: userId } = found.rows[0];
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const passwordHash = await bcrypt.hash(password, 12);
 
-    // Acquire a dedicated client so the three writes are atomic — if any step
-    // fails, ROLLBACK undoes all prior changes within this transaction.
+    let userId = null;
+    let userEmail = null;
+    let userPhone = null;
+
+    // Acquire a dedicated client so token consumption, password update and
+    // session revocation are atomic. The token row is claimed with a
+    // conditional UPDATE so a token can only ever be used once.
     const client = await db.pool.connect();
     try {
       await client.query('BEGIN');
+
+      const claimed = await client.query(
+        `UPDATE password_reset_tokens
+         SET used_at = NOW()
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+         RETURNING user_id`,
+        [tokenHash]
+      );
+
+      if (claimed.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Invalid or expired reset token' });
+      }
+
+      userId = claimed.rows[0].user_id;
+
+      const userRow = await client.query('SELECT email, phone FROM users WHERE id = $1', [userId]);
+      userEmail = userRow.rows[0]?.email || null;
+      userPhone = userRow.rows[0]?.phone || null;
+
       await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [passwordHash, userId]);
+
+      // Invalidate every other outstanding reset token for this user.
       await client.query(
         `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`,
         [userId]
       );
+
+      // Revoke all refresh-token families for the user.
       await client.query('DELETE FROM refresh_tokens WHERE user_id = $1', [userId]);
+
+      // Revoke all session families (sessions.family_id) so existing access
+      // tokens and WebAuthn-bound sessions can no longer be used.
+      await client.query(
+        `UPDATE sessions SET revoked = TRUE, revoked_at = COALESCE(revoked_at, NOW())
+         WHERE user_id = $1 AND revoked = FALSE`,
+        [userId]
+      );
+
       await client.query('COMMIT');
     } catch (clientErr) {
       await client.query('ROLLBACK').catch(() => {});
@@ -1256,8 +1323,32 @@ async function resetPassword(req, res, next) {
     }
 
     disconnectUser(userId);
-    audit.log(userId, 'password_change', req.ip, req.headers['user-agent']);
+    res.clearCookie(COOKIE_NAME, { ...COOKIE_OPTIONS, maxAge: undefined });
+
+    audit.log(userId, 'password_change', req.ip, req.headers['user-agent'], { via: 'password_reset' });
     audit.log(userId, 'password_reset_sessions_invalidated', req.ip, req.headers['user-agent']);
+
+    // Notify the user on every configured channel that a reset happened.
+    if (userEmail) {
+      Promise.resolve()
+        .then(() => sendPasswordResetNotificationEmail(userEmail, req.ip, req.headers['user-agent']))
+        .catch((err) => logger.warn('password reset notification email failed', { error: err.message }));
+    }
+    if (userPhone) {
+      Promise.resolve()
+        .then(() => sendOTP(userPhone, 'Your password was reset. If this was not you, contact support immediately.'))
+        .catch((err) => logger.warn('password reset notification SMS failed', { error: err.message }));
+    }
+    Promise.resolve()
+      .then(() => {
+        const { sendPushToUser } = require('../services/webPush');
+        return sendPushToUser(userId, {
+          title: 'Password reset',
+          body: 'Your password was just reset. If this was not you, contact support immediately.',
+        });
+      })
+      .catch((err) => logger.warn('password reset notification push failed', { error: err.message }));
+
     res.json({ message: 'Password has been reset. You can now log in.' });
   } catch (err) {
     next(err);
@@ -1345,7 +1436,9 @@ async function updateProfile(req, res, next) {
 
     if (otpRaw && phone) {
       recordPhoneOtpSend(userId, phone).catch(e => logger.warn('Phone OTP send log failed', { error: e.message }));
-      sendOTP(phone, otpRaw).catch(e => logger.warn('Profile update OTP SMS failed', { error: e.message }));
+      notify(userId, 'security_alert', {
+        sms: () => sendOTP(phone, otpRaw),
+      }, { essential: true }).catch(e => logger.warn('Profile update OTP SMS failed', { error: e.message }));
     }
 
     audit.log(userId, 'profile_update', req.ip, req.headers['user-agent']);
@@ -1381,8 +1474,12 @@ async function changeEmail(req, res, next) {
       [new_email, hashed, expiresAt, userId]
     );
 
-    await sendVerificationEmail(new_email, raw);
-    await sendEmailChangeRequestedNotice(user.email, new_email, req.ip, req.headers['user-agent']);
+    await notify(userId, 'security_alert', {
+      email: () => sendVerificationEmail(new_email, raw),
+    }, { essential: true });
+    await notify(userId, 'security_alert', {
+      email: () => sendEmailChangeRequestedNotice(user.email, new_email, req.ip, req.headers['user-agent']),
+    });
 
     audit.log(userId, 'email_change_requested', req.ip, req.headers['user-agent'], { new_email });
     res.json({ message: 'Verification email sent to new address. Check your inbox to confirm the change.' });
@@ -1754,12 +1851,216 @@ async function webauthnVerify(req, res, next) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Data-subject requests (BE-232): data export and account erasure.
+// ---------------------------------------------------------------------------
+
+const DSAR_RESPONSE_DAYS = 30; // statutory response deadline (NDPA / DPA 2019 / POPIA)
+// Columns holding credentials or key material are never exported. Deny by name
+// so a new secret column is excluded by default.
+const DSAR_SECRET_COLUMN = /password|secret|token|otp|pin_hash|totp|backup_codes|private|encrypted|cookie/i;
+
+function stripSecretColumns(row) {
+  return Object.fromEntries(Object.entries(row).filter(([key]) => !DSAR_SECRET_COLUMN.test(key)));
+}
+
+async function recordDsarRequest(userId, type) {
+  const now = new Date();
+  await db.query(
+    `INSERT INTO dsar_requests (user_id, type, status, due_at, completed_at)
+     VALUES ($1, $2, 'completed', $3, $4)`,
+    [userId, type, new Date(now.getTime() + DSAR_RESPONSE_DAYS * DAY_MS), now]
+  );
+}
+
+/**
+ * POST /api/account/export (step-up required)
+ * Returns every row linked to the caller: the users row, every table with a
+ * user_id column (enumerated from the schema, so new tables are included
+ * automatically), and transactions on the caller's wallets. Credential and
+ * key columns are stripped. Nothing is written to disk.
+ */
+async function exportMyData(req, res, next) {
+  try {
+    const userId = req.user.userId;
+
+    const { rows: userRows } = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
+    if (userRows.length === 0) return res.status(404).json({ error: 'Account not found' });
+
+    const { rows: userTables } = await db.query(
+      `SELECT c.table_name, c.udt_name
+       FROM information_schema.columns c
+       JOIN information_schema.tables t
+         ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+       WHERE c.table_schema = current_schema()
+         AND c.column_name = 'user_id'
+         AND c.table_name <> 'users'
+         AND t.table_type = 'BASE TABLE'
+       ORDER BY c.table_name`
+    );
+
+    const tables = {};
+    for (const { table_name: table, udt_name: type } of userTables) {
+      // user_id is uuid in the schema; text/varchar are covered for legacy columns.
+      if (!['uuid', 'text', 'varchar'].includes(type)) {
+        logger.warn('DSAR export skipped table with unexpected user_id type', { table, type });
+        continue;
+      }
+      const { rows } = await db.query(
+        `SELECT * FROM "${table}" WHERE "user_id" = $1::${type}`,
+        [userId]
+      );
+      tables[table] = rows.map(stripSecretColumns);
+    }
+
+    const walletKeys = (tables.wallets || []).map((w) => w.public_key);
+    const { rows: transactions } = await db.query(
+      `SELECT * FROM transactions
+       WHERE sender_wallet = ANY($1::text[]) OR recipient_wallet = ANY($1::text[])
+       ORDER BY created_at`,
+      [walletKeys]
+    );
+
+    await recordDsarRequest(userId, 'export');
+    audit.log(userId, 'dsar_export', req.ip, req.headers['user-agent'], {
+      tables: Object.keys(tables).length,
+      transactions: transactions.length,
+    });
+
+    const exportedAt = new Date().toISOString();
+    res.set('Cache-Control', 'no-store');
+    res.set('Content-Disposition', `attachment; filename="afripay-data-export-${exportedAt.slice(0, 10)}.json"`);
+    res.json({
+      exported_at: exportedAt,
+      user: stripSecretColumns(userRows[0]),
+      transactions: transactions.map(stripSecretColumns),
+      tables,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/account/delete (password + step-up required)
+ * Closes the account. Refuses while the user still holds wallets: on-chain
+ * funds must be moved out with the merge flow first. Then, in one transaction,
+ * PII is pseudonymized on users, contacts/webauthn/push/webhooks are deleted,
+ * and the account is suspended so no existing token or login can succeed.
+ * Transactions are kept for AML record-keeping (5+ years).
+ */
+async function deleteMyAccount(req, res, next) {
+  const userId = req.user.userId;
+  const ip = req.ip;
+  const userAgent = req.headers['user-agent'];
+  const client = await db.pool.connect();
+  let avatarUrl = null;
+  try {
+    const { password } = req.body;
+    const { rows } = await client.query(
+      'SELECT email, password_hash, avatar_url FROM users WHERE id = $1 AND deleted_at IS NULL',
+      [userId]
+    );
+    const user = rows[0];
+    if (!user) return res.status(404).json({ error: 'Account not found' });
+
+    const passwordOk = await bcrypt.compare(password, user.password_hash);
+    if (!passwordOk) {
+      audit.log(userId, 'account_delete_failed', ip, userAgent, { reason: 'invalid_password' });
+      return res.status(403).json({ error: 'Invalid password' });
+    }
+
+    const { rows: walletRows } = await client.query(
+      'SELECT COUNT(*)::int AS count FROM wallets WHERE user_id = $1',
+      [userId]
+    );
+    if (walletRows[0].count > 0) {
+      return res.status(409).json({
+        error: 'Close all wallets with the account merge flow before deleting your account.',
+        code: 'WALLETS_NOT_CLOSED',
+      });
+    }
+
+    avatarUrl = user.avatar_url;
+    // Pseudonymous, unguessable replacements: the hash is salted with the
+    // random user id, and the password hash can never match a login.
+    const pseudonymEmail = crypto
+      .createHash('sha256')
+      .update(`${userId}:${user.email}`)
+      .digest('hex');
+    const unmatchablePasswordHash = crypto.randomBytes(32).toString('hex');
+
+    await client.query('BEGIN');
+    await client.query(
+      `UPDATE users SET
+         email = $2,
+         full_name = 'Deleted user',
+         phone = NULL,
+         password_hash = $3,
+         avatar_url = NULL,
+         pin_hash = NULL,
+         pin_setup_completed = FALSE,
+         totp_secret = NULL,
+         totp_enabled = FALSE,
+         backup_codes = NULL,
+         phone_otp_hash = NULL,
+         phone_otp_expires_at = NULL,
+         verification_token = NULL,
+         token_expires_at = NULL,
+         pending_email = NULL,
+         pending_email_token = NULL,
+         pending_email_token_expires_at = NULL,
+         push_subscription = NULL,
+         kyc_data = jsonb_build_object('document_filename', kyc_data->'document_filename'),
+         is_suspended = TRUE,
+         suspension_reason = 'Account deleted at user request',
+         suspended_at = NOW(),
+         deleted_at = NOW(),
+         updated_at = NOW()
+       WHERE id = $1`,
+      [userId, pseudonymEmail, unmatchablePasswordHash]
+    );
+    await client.query('DELETE FROM contacts WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM webauthn_credentials WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM totp_backup_codes WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM push_subscriptions WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM webhooks WHERE user_id = $1', [userId]);
+    await recordDsarRequest(userId, 'erasure');
+    await client.query('COMMIT');
+
+    // Post-commit side effects: a failure here must not undo the erasure.
+    await revokeAllUserSessions(userId).catch((err) =>
+      logger.error('Failed to revoke sessions after account deletion', { userId, error: err.message })
+    );
+    if (avatarUrl) {
+      const { deleteAvatar } = require('../services/avatarStorage');
+      await deleteAvatar(avatarUrl).catch((err) =>
+        logger.error('Failed to delete avatar after account deletion', { userId, error: err.message })
+      );
+    }
+    audit.log(userId, 'account_deleted', ip, userAgent);
+    res.clearCookie(COOKIE_NAME, { ...COOKIE_OPTIONS, maxAge: undefined });
+
+    res.json({
+      message: 'Your account has been deleted. Transaction records are retained as required by AML law.',
+      deleted_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(err);
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   register,
   login,
   refresh,
   logout,
   revokeDeviceTrust,
+  exportMyData,
+  deleteMyAccount,
   verifyEmail,
   resendVerification,
   verifyPhone,

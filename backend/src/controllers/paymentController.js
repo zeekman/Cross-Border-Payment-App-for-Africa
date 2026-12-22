@@ -19,7 +19,7 @@ const { baseAccountAddress } = require("../utils/stellarAddress");
 const webhook = require("../services/webhook");
 const cache = require("../utils/cache");
 const { sendTransactionEmail, sendEscrowCancelledEmail } = require("../services/email");
-const { persistAndBroadcast } = require("../services/notificationInbox");
+const { notify } = require("../services/notify");
 const { checkVelocity, checkFraud, logFraudBlock } = require("../services/fraudDetection");
 const { withLock } = require("../utils/distributedLock");
 const { parseHistoryFrom, parseHistoryTo, normalizeAsset, validateDateRange } = require("../utils/historyQuery");
@@ -36,6 +36,7 @@ const { amlRescreenForPayment } = require("./kycController");
 const { getUserCorridorConfig } = require("../services/corridorConfigService");
 const transactionMonitoring = require("../services/transactionMonitoring");
 const { persistSnapshots, fiatValueAtSend } = require("../utils/txSnapshots");
+const { validateBatchPayment } = require("../validators/paymentBatchValidators");
 
 const KYC_THRESHOLD_USD = parseFloat(process.env.KYC_THRESHOLD_USD || "100");
 
@@ -559,7 +560,6 @@ async function send(req, res, next) {
       const netAmount = fee_breakdown.net_amount_usdc;
 
       // Broadcast to Stellar - send net amount to recipient
-      const { transactionHash, ledger, type, claimableBalanceId, feeCharged, successful, maxTime } = await sendPayment({
       const {
         transactionHash, ledger, type, claimableBalanceId, expiresAt, claimableAmount, feeCharged, successful, maxTime,
       } = await sendPayment({
@@ -578,36 +578,6 @@ async function send(req, res, next) {
       // Update fee breakdown with actual stellar fee
       const updated_fee_breakdown = withStellarFee(fee_breakdown, feeCharged);
 
-      // Save to DB
-      const txStatus = type === "claimable_balance"
-        ? "pending_claim"
-        : successful === false ? "failed" : "completed";
-      const confirmationExpiresAt = maxTime ? new Date(Number(maxTime) * 1000) : null;
-      const transactionParams = [
-        txId,
-        public_key,
-        recipient_address,
-        amount,
-        asset,
-        memo || null,
-        memo_type,
-        transactionHash,
-        txStatus,
-        claimableBalanceId || null,
-        req.requestId,
-        is_encrypted,
-        encrypted_memo,
-        ledger_close_time,
-        JSON.stringify(updated_fee_breakdown),
-        updated_fee_breakdown.platform_fee_amount,
-        txStatus === "completed" || txStatus === "failed" ? new Date() : null,
-        confirmationExpiresAt,
-      ];
-      if (type === "claimable_balance") {
-        await db.query(
-          `WITH inserted_transaction AS (
-             INSERT INTO transactions (id, sender_wallet, recipient_wallet, amount, asset, memo, memo_type, tx_hash, status, claimable_balance_id, request_id, is_encrypted, encrypted_memo, ledger_close_time, fee_breakdown, fee_amount, confirmed_at, confirmation_expires_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
       // Save to DB. A known Horizon result is final; otherwise the row stays
       // 'confirming' until transactionConfirmationJob reconciles it.
       let txStatus;
@@ -630,15 +600,9 @@ async function send(req, res, next) {
            SELECT $19, $20, $5, $21, $3, $22
            FROM inserted_transaction
            ON CONFLICT (balance_id) DO NOTHING`,
-          [...transactionParams, claimableBalanceId, req.user.userId, amount, confirmationExpiresAt],
+          [...transactionParams, claimableBalanceId, req.user.userId, claimableAmount, expiresAt],
         );
       } else {
-        await db.query(
-          `INSERT INTO transactions (id, sender_wallet, recipient_wallet, amount, asset, memo, memo_type, tx_hash, status, claimable_balance_id, request_id, is_encrypted, encrypted_memo, ledger_close_time, fee_breakdown, fee_amount, confirmed_at, confirmation_expires_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-          transactionParams,
-        );
-      }
         await db.query(insertTransactionSql, transactionParams);
       }
 
@@ -680,30 +644,32 @@ async function send(req, res, next) {
     // Fire-and-forget email notifications
     const emailTxData = { amount, asset, senderAddress: public_key, recipientAddress: recipient_address, memo: memo || null, txHash: txResult.transactionHash };
     db.query("SELECT email FROM users WHERE id = $1", [req.user.userId])
-      .then(({ rows }) => rows[0] && sendTransactionEmail(rows[0].email, "sent", emailTxData))
+      .then(({ rows }) => rows[0] && notify(req.user.userId, 'payment_sent', {
+        email: () => sendTransactionEmail(rows[0].email, "sent", emailTxData),
+      }))
       .catch(() => {});
     db.query(
-      "SELECT u.email FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
+      "SELECT u.id, u.email FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
       [recipientAccountAddress],
     )
-      .then(({ rows }) => rows[0] && sendTransactionEmail(rows[0].email, "received", emailTxData))
+      .then(({ rows }) => rows[0] && notify(rows[0].id, 'payment_received', {
+        email: () => sendTransactionEmail(rows[0].email, "received", emailTxData),
+      }))
       .catch(() => {});
 
     // Persist in-app notifications
-    persistAndBroadcast(req.user.userId, 'payment_sent', 'Payment Sent',
-      `You sent ${amount} ${asset} to ${recipient_address}`,
-      emailTxData
-    ).catch(() => {});
+    notify(req.user.userId, 'payment_sent', {
+      inbox: { type: 'payment_sent', title: 'Payment Sent', body: `You sent ${amount} ${asset} to ${recipient_address}`, data: emailTxData },
+    }).catch(() => {});
 
     db.query(
       "SELECT u.id AS user_id FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
       [recipientAccountAddress],
     ).then(({ rows }) => {
       if (rows[0]) {
-        persistAndBroadcast(rows[0].user_id, 'payment_received', 'Payment Received',
-          `You received ${amount} ${asset}`,
-          emailTxData
-        ).catch(() => {});
+        notify(rows[0].user_id, 'payment_received', {
+          inbox: { type: 'payment_received', title: 'Payment Received', body: `You received ${amount} ${asset}`, data: emailTxData },
+        }).catch(() => {});
       }
     }).catch(() => {});
 
@@ -763,6 +729,268 @@ async function send(req, res, next) {
   }
 }
 
+const BATCH_PREVIEW_TTL_SECONDS = parseInt(process.env.BATCH_PREVIEW_TTL_SECONDS || "600", 10);
+const BATCH_PREVIEW_FEE_DRIFT_PCT = parseFloat(process.env.BATCH_PREVIEW_FEE_DRIFT_PCT || "5");
+const BATCH_PREVIEW_TOTAL_DRIFT_PCT = parseFloat(process.env.BATCH_PREVIEW_TOTAL_DRIFT_PCT || "5");
+const BATCH_PREVIEW_KEY_PREFIX = "batch_preview:";
+
+function batchPreviewKey(previewId) {
+  return `${BATCH_PREVIEW_KEY_PREFIX}${previewId}`;
+}
+
+function pctDrift(previous, current) {
+  const prev = Number(previous) || 0;
+  const curr = Number(current) || 0;
+  if (prev === 0) return curr === 0 ? 0 : Infinity;
+  return Math.abs(curr - prev) / Math.abs(prev) * 100;
+}
+
+/**
+ * POST /api/payments/batch/preview
+ *
+ * Dry-run preview of a batch payment. Performs no state changes: no
+ * transactions are inserted, no funds move, no webhooks are delivered.
+ * Returns per-row status/issues/fee/net_amount/delivery plus totals and the
+ * required sender balance (including fees and account reserves).
+ */
+async function previewBatchPayment(req, res, next) {
+  try {
+    const validation = validateBatchPayment(req.body);
+    if (!validation.valid) {
+      return res.status(400).json({
+        error: "Invalid batch payment request",
+        code: "VALIDATION_ERROR",
+        details: validation.errors,
+      });
+    }
+
+    const { recipients, memo: rawMemo, memo_type: rawMemoType, asset: rawAsset } = validation.value;
+    const asset = rawAsset || "XLM";
+    const memo = typeof rawMemo === "string" ? rawMemo.trim() : "";
+    const memo_type = memo ? (rawMemoType || "text") : null;
+
+    const wallet = await getWalletForUser(req.user.userId);
+    if (!wallet) return res.status(404).json({ error: "Wallet not found" });
+    const { public_key } = wallet;
+
+    const totalAmount = recipients.reduce((sum, r) => sum + parseFloat(r.amount), 0);
+
+    // Sender-level checks surfaced as batch-level issues rather than hard failures
+    // so the preview can still describe every row.
+    const batchIssues = [];
+    try {
+      await ensureKycIfNeeded(req.user.userId, totalAmount, asset);
+    } catch (err) {
+      batchIssues.push(err.payload?.code || "KYC_REQUIRED");
+    }
+
+    let amlFlagged = false;
+    try {
+      const amlResult = await amlRescreenForPayment(
+        req.user.userId,
+        public_key,
+        estimateUSDValue(totalAmount, asset),
+      );
+      amlFlagged = Boolean(amlResult?.caseOpened);
+    } catch (_) {
+      amlFlagged = true;
+    }
+    if (amlFlagged) batchIssues.push("AML_REVIEW_REQUIRED");
+
+    let fraudBlocked = false;
+    try {
+      const fraudCheck = await checkFraud(public_key, totalAmount, asset);
+      fraudBlocked = Boolean(fraudCheck?.blocked && fraudCheck.action !== "allow");
+    } catch (_) {
+      fraudBlocked = true;
+    }
+    if (fraudBlocked) batchIssues.push("FRAUD_BLOCKED");
+
+    let dailyLimitHit = false;
+    try {
+      dailyLimitHit = await dailyLimitExceeded(public_key, totalAmount, asset);
+    } catch (_) {
+      dailyLimitHit = false;
+    }
+    if (dailyLimitHit) batchIssues.push("DAILY_LIMIT_EXCEEDED");
+
+    // Memo-required lookups (deduplicated, bounded concurrency).
+    const memoRequiredByAddress = new Map();
+    if (!memo) {
+      const memoAddresses = [...new Set(recipients
+        .map((recipient) => recipient.recipient_address)
+        .filter((address) => address !== public_key))];
+      await mapWithConcurrency(memoAddresses, 5, async (address) => {
+        try {
+          memoRequiredByAddress.set(address, await isMemoRequired(address));
+        } catch (_) {
+          memoRequiredByAddress.set(address, false);
+        }
+      });
+    }
+
+    // Live sender balances for reserve / funding checks.
+    let balances = [];
+    try {
+      balances = await getBalance(public_key);
+    } catch (_) {
+      balances = [];
+    }
+    const assetEntry = balances.find((b) => b.asset === asset);
+    const availableBalance = parseFloat(assetEntry?.available_balance ?? assetEntry?.balance ?? "0");
+    const xlmEntry = balances.find((b) => b.asset === "XLM");
+    const availableXlm = parseFloat(xlmEntry?.available_balance ?? xlmEntry?.balance ?? "0");
+
+    let stellarFeeStroops = null;
+    try { stellarFeeStroops = await fetchFee(); } catch (_) { /* non-fatal */ }
+    const stellarFeeXlm = stellarFeeStroops != null ? stellarFeeStroops / 1e7 : 0.00001;
+
+    const rows = [];
+    let totalFee = 0;
+    let totalNet = 0;
+    let totalStellarFeeXlm = 0;
+    let okCount = 0;
+    let warningCount = 0;
+    let errorCount = 0;
+
+    for (let index = 0; index < recipients.length; index += 1) {
+      const recipient = recipients[index];
+      const recipientAddress = recipient.recipient_address;
+      const amount = recipient.amount;
+      const issues = [];
+      let delivery = "payment";
+      let fee = 0;
+      let netAmount = parseFloat(amount);
+
+      if (recipientAddress === public_key) {
+        issues.push("SELF_PAYMENT");
+      }
+
+      if (memoRequiredByAddress.get(recipientAddress) && !memo) {
+        issues.push("MEMO_REQUIRED");
+      }
+
+      try {
+        const validationResult = await validateBatchRecipient({ recipientPublicKey: recipientAddress, asset });
+        if (validationResult && validationResult.needsClaimableBalance) {
+          delivery = "claimable_balance";
+          issues.push("CLAIMABLE_BALANCE_REQUIRED");
+        }
+        if (validationResult && validationResult.hasTrustline === false) {
+          issues.push("TRUSTLINE_MISSING");
+        }
+      } catch (err) {
+        issues.push(err.code || "INVALID_RECIPIENT");
+      }
+
+      try {
+        const feeBreakdown = await buildFeeBreakdown(amount, asset, stellarFeeStroops);
+        fee = Number(feeBreakdown.platform_fee_amount ?? feeBreakdown.platform_fee_usdc ?? 0);
+        netAmount = Number(feeBreakdown.net_amount ?? feeBreakdown.net_amount_usdc ?? parseFloat(amount) - fee);
+      } catch (_) {
+        issues.push("FEE_UNAVAILABLE");
+      }
+
+      totalFee += fee;
+      totalNet += netAmount;
+      totalStellarFeeXlm += stellarFeeXlm;
+
+      const hasError = issues.some((code) => [
+        "SELF_PAYMENT",
+        "MEMO_REQUIRED",
+        "INVALID_RECIPIENT",
+        "TRUSTLINE_MISSING",
+        "FEE_UNAVAILABLE",
+      ].includes(code));
+      const status = hasError ? "error" : issues.length > 0 ? "warning" : "ok";
+      if (status === "error") errorCount += 1;
+      else if (status === "warning") warningCount += 1;
+      else okCount += 1;
+
+      rows.push({
+        index,
+        recipient_address: recipientAddress,
+        amount,
+        status,
+        issues,
+        fee,
+        net_amount: netAmount,
+        delivery,
+      });
+    }
+
+    // Required balance: gross amount + platform fees + Stellar network fees
+    // + account reserves (base reserve + one entry per claimable balance).
+    const claimableCount = rows.filter((row) => row.delivery === "claimable_balance").length;
+    const baseReserveXlm = 1; // 2 * base reserve (0.5 XLM each) for the account itself
+    const claimableReserveXlm = claimableCount * 0.5;
+    const requiredAssetBalance = totalAmount + totalFee;
+    const requiredXlmBalance = totalStellarFeeXlm + baseReserveXlm + claimableReserveXlm;
+
+    const insufficientAsset = asset !== "XLM" && availableBalance < requiredAssetBalance;
+    const insufficientXlm = availableXlm < requiredXlmBalance;
+    if (insufficientAsset || (asset === "XLM" && availableBalance < requiredAssetBalance + requiredXlmBalance)) {
+      batchIssues.push("INSUFFICIENT_BALANCE");
+    }
+
+    const previewId = uuidv4();
+    const snapshot = {
+      preview_id: previewId,
+      user_id: req.user.userId,
+      sender_wallet: public_key,
+      asset,
+      memo: memo || null,
+      memo_type,
+      recipient_count: recipients.length,
+      total_amount: totalAmount,
+      total_fee: totalFee,
+      total_net: totalNet,
+      required_asset_balance: requiredAssetBalance,
+      required_xlm_balance: requiredXlmBalance,
+      rows: rows.map((row) => ({
+        index: row.index,
+        recipient_address: row.recipient_address,
+        amount: row.amount,
+        fee: row.fee,
+        net_amount: row.net_amount,
+        delivery: row.delivery,
+        status: row.status,
+      })),
+      created_at: new Date().toISOString(),
+    };
+    await cache.set(batchPreviewKey(previewId), snapshot, BATCH_PREVIEW_TTL_SECONDS);
+
+    return res.json({
+      preview_id: previewId,
+      expires_in_seconds: BATCH_PREVIEW_TTL_SECONDS,
+      asset,
+      rows,
+      totals: {
+        total: recipients.length,
+        ok: okCount,
+        warning: warningCount,
+        error: errorCount,
+        total_amount: totalAmount,
+        total_fee: totalFee,
+        total_net: totalNet,
+        total_stellar_fee_xlm: totalStellarFeeXlm,
+      },
+      required_balance: {
+        asset,
+        asset_amount: requiredAssetBalance,
+        xlm_amount: requiredXlmBalance,
+        available_asset: availableBalance,
+        available_xlm: availableXlm,
+        sufficient: !insufficientAsset && !insufficientXlm,
+      },
+      issues: batchIssues,
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message, ...(err.payload || {}) });
+    next(err);
+  }
+}
+
 async function sendBatch(req, res, next) {
   let public_key;
   let memo;
@@ -770,12 +998,71 @@ async function sendBatch(req, res, next) {
   let asset;
 
   try {
-    const { recipients = [], memo: rawMemo, memo_type: rawMemoType } = req.body;
-    asset = req.body.asset || "XLM";
+    const validation = validateBatchPayment(req.body);
+    if (!validation.valid) {
+      return res.status(400).json({
+        error: "Invalid batch payment request",
+        code: "VALIDATION_ERROR",
+        details: validation.errors,
+      });
+    }
+
+    const { recipients, memo: rawMemo, memo_type: rawMemoType, preview_id: previewId } = validation.value;
+    asset = validation.value.asset || "XLM";
     memo = typeof rawMemo === "string" ? rawMemo.trim() : "";
     memo_type = memo ? (rawMemoType || "text") : null;
 
     const totalAmount = recipients.reduce((sum, r) => sum + parseFloat(r.amount), 0);
+
+    // If a preview_id was supplied, verify the snapshot is still valid and that
+    // conditions have not drifted materially since the preview was generated.
+    if (previewId) {
+      const snapshot = await cache.get(batchPreviewKey(previewId));
+      if (!snapshot) {
+        return res.status(409).json({
+          error: "Preview has expired or is unknown. Please re-run the preview.",
+          code: "PREVIEW_EXPIRED",
+        });
+      }
+      if (snapshot.user_id !== req.user.userId) {
+        return res.status(409).json({
+          error: "Preview does not belong to this user.",
+          code: "PREVIEW_MISMATCH",
+        });
+      }
+      if (snapshot.asset !== asset || snapshot.recipient_count !== recipients.length) {
+        return res.status(409).json({
+          error: "Batch contents changed since preview. Please re-run the preview.",
+          code: "PREVIEW_STALE",
+        });
+      }
+      const totalDrift = pctDrift(snapshot.total_amount, totalAmount);
+      if (totalDrift > BATCH_PREVIEW_TOTAL_DRIFT_PCT) {
+        return res.status(409).json({
+          error: "Batch total changed significantly since preview. Please re-run the preview.",
+          code: "PREVIEW_STALE",
+          drift_pct: totalDrift,
+        });
+      }
+
+      let currentFeeTotal = 0;
+      for (const recipient of recipients) {
+        try {
+          const feeBreakdown = await buildFeeBreakdown(recipient.amount, asset);
+          currentFeeTotal += Number(feeBreakdown.platform_fee_amount ?? feeBreakdown.platform_fee_usdc ?? 0);
+        } catch (_) {
+          currentFeeTotal += 0;
+        }
+      }
+      const feeDrift = pctDrift(snapshot.total_fee, currentFeeTotal);
+      if (feeDrift > BATCH_PREVIEW_FEE_DRIFT_PCT) {
+        return res.status(409).json({
+          error: "Fee conditions changed significantly since preview. Please re-run the preview.",
+          code: "PREVIEW_FEE_CHANGED",
+          drift_pct: feeDrift,
+        });
+      }
+    }
 
     await ensureKycIfNeeded(req.user.userId, totalAmount, asset);
 
@@ -1570,13 +1857,15 @@ async function cancelPendingEscrow(req, res, next) {
 
     // 7. Notify sender via email (fire-and-forget)
     db.query(
-      "SELECT u.email, u.full_name FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
+      "SELECT u.id, u.email, u.full_name FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
       [escrow.sender_wallet]
     )
       .then(({ rows }) => {
         if (!rows[0]) return;
-        const { email, full_name } = rows[0];
-        sendEscrowCancelledEmail(email, full_name, escrow.amount, escrow.asset, cancelTxHash).catch(() => {});
+        const { id, email, full_name } = rows[0];
+        notify(id, 'escrow_update', {
+          email: () => sendEscrowCancelledEmail(email, full_name, escrow.amount, escrow.asset, cancelTxHash),
+        }).catch(() => {});
       })
       .catch(() => {});
 
@@ -1667,4 +1956,4 @@ async function getReceipt(req, res, next) {
   }
 }
 
-module.exports = { send, sendBatch, history, findPath, sendPath, exportCSV, estimateFee, estimateFees, getFeeStats, getFeeRate, findReceivePathHandler, sendStrictReceivePath, getPaymentById, cancelPendingEscrow, checkSufficientBalance, getReceipt };
+module.exports = { send, sendBatch, previewBatchPayment, history, findPath, sendPath, exportCSV, estimateFee, estimateFees, getFeeStats, getFeeRate, findReceivePathHandler, sendStrictReceivePath, getPaymentById, cancelPendingEscrow, checkSufficientBalance, getReceipt };

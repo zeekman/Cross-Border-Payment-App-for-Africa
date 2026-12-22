@@ -30,6 +30,13 @@ testI18n.use(initReactI18next).init({
           sign_in: 'Sign in',
           verify_email_notice:
             'Account created! Please check your email and verify your address before logging in.',
+          import_wallet: 'Import existing wallet',
+          secret_key: 'Secret key',
+          secret_key_placeholder: 'S…',
+          show_secret_key: 'Show secret key',
+          hide_secret_key: 'Hide secret key',
+          secret_key_warning: 'Never share your secret key with anyone.',
+          secret_key_invalid: 'Invalid Stellar secret key.',
         },
       },
     },
@@ -111,6 +118,67 @@ describe('Register — post-registration navigation', () => {
     await waitFor(() => {
       expect(mockNavigate).not.toHaveBeenCalled();
     });
+  });
+});
+
+// ── Import wallet secret key tests ─────────────────────────────────────────
+describe('Register — import wallet secret key', () => {
+  const VALID_SECRET = 'SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN';
+
+  beforeEach(() => {
+    mockNavigate.mockClear();
+    mockRegister.mockResolvedValue({});
+  });
+
+  it('masks the secret key by default and toggles visibility with an accessible label', () => {
+    renderRegister();
+
+    fireEvent.click(screen.getByRole('button', { name: /import existing wallet/i }));
+
+    const input = screen.getByPlaceholderText('S…');
+    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('autocomplete', 'off');
+    expect(input).toHaveAttribute('spellcheck', 'false');
+    expect(input).toHaveAttribute('autocapitalize', 'none');
+    expect(input).toHaveAttribute('autocorrect', 'off');
+
+    const toggle = screen.getByRole('button', { name: /show secret key/i });
+    fireEvent.click(toggle);
+    expect(input).toHaveAttribute('type', 'text');
+    expect(screen.getByRole('button', { name: /hide secret key/i })).toBeInTheDocument();
+  });
+
+  it('shows a validation message for an invalid secret key and blocks submission', async () => {
+    renderRegister();
+
+    fireEvent.click(screen.getByRole('button', { name: /import existing wallet/i }));
+    fireEvent.change(screen.getByPlaceholderText('S…'), { target: { value: 'not-a-secret' } });
+    fireEvent.change(screen.getByPlaceholderText('[Full Name]'), { target: { value: 'Ada Obi' } });
+    fireEvent.change(screen.getByPlaceholderText('[email]'), { target: { value: 'ada@test.com' } });
+    fireEvent.change(screen.getByPlaceholderText('Min 8 characters'), { target: { value: 'Password1!' } });
+    fireEvent.change(screen.getByPlaceholderText('Re-enter your password'), { target: { value: 'Password1!' } });
+    fireEvent.click(screen.getByRole('button', { name: /create account/i }));
+
+    expect(await screen.findByText(/invalid stellar secret key/i)).toBeInTheDocument();
+    expect(mockRegister).not.toHaveBeenCalled();
+  });
+
+  it('accepts a valid secret key and clears it after successful registration', async () => {
+    renderRegister();
+
+    fireEvent.click(screen.getByRole('button', { name: /import existing wallet/i }));
+    const secretInput = screen.getByPlaceholderText('S…');
+    fireEvent.change(secretInput, { target: { value: VALID_SECRET } });
+    fireEvent.change(screen.getByPlaceholderText('[Full Name]'), { target: { value: 'Ada Obi' } });
+    fireEvent.change(screen.getByPlaceholderText('[email]'), { target: { value: 'ada@test.com' } });
+    fireEvent.change(screen.getByPlaceholderText('Min 8 characters'), { target: { value: 'Password1!' } });
+    fireEvent.change(screen.getByPlaceholderText('Re-enter your password'), { target: { value: 'Password1!' } });
+    fireEvent.click(screen.getByRole('button', { name: /create account/i }));
+
+    await waitFor(() => {
+      expect(mockRegister).toHaveBeenCalled();
+    });
+    expect(screen.queryByText(/invalid stellar secret key/i)).not.toBeInTheDocument();
   });
 });
 

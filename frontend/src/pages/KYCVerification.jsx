@@ -18,13 +18,9 @@ import { apiErrorMessage } from '../utils/apiError';
 
 // ── Step definitions ──────────────────────────────────────────────────────────
 const STEPS = [
-  { id: 1, label: "Personal Info",    shortLabel: "1", Icon: User },
-  { id: 2, label: "Document Upload",  shortLabel: "2", Icon: FileText },
-  { id: 3, label: "Review & Submit",  shortLabel: "3", Icon: ClipboardCheck },
-  { id: 1, label: "kyc.step1",        shortLabel: "1", Icon: User },
-  { id: 2, label: "kyc.step2",        shortLabel: "2", Icon: FileText },
-  { id: 3, label: "kyc.step3",        shortLabel: "3", Icon: Camera },
-  { id: 4, label: "kyc.step4",        shortLabel: "4", Icon: ClipboardCheck },
+  { id: 1, label: "kyc.step1", shortLabel: "1", Icon: User },
+  { id: 2, label: "kyc.step2", shortLabel: "2", Icon: FileText },
+  { id: 3, label: "kyc.step3", shortLabel: "3", Icon: ClipboardCheck },
 ];
 
 const SESSION_KEY = "afripay_kyc_step";
@@ -203,8 +199,8 @@ export default function KYCVerification() {
   const handleDocumentChange = (e) => {
     const file = e.target.files?.[0] ?? null;
     let error;
-    if (file && !DOC_TYPES.includes(file.type)) error = "Only JPEG, PNG, or PDF files are allowed";
-    else if (file && file.size > DOC_MAX_BYTES) error = "File must be 10 MB or smaller";
+    if (file && !DOC_TYPES.includes(file.type)) error = t('kyc.invalidFileType');
+    else if (file && file.size > DOC_MAX_BYTES) error = t('kyc.fileTooLarge');
     setFieldErrors((prev) => ({ ...prev, document: error }));
     setForm({ ...form, document_file: error ? null : file });
   };
@@ -237,12 +233,9 @@ export default function KYCVerification() {
         const map = {};
         list.forEach((x) => { map[x.path || x.param] = x.msg; });
         setFieldErrors(map);
-        toast.error("Please correct the highlighted fields.");
+        toast.error(t('kyc.correctHighlightedFields'));
       } else {
-        toast.error(apiErrorMessage(err));
-      }
-      toast.error(apiErrorMessage(err));
-        toast.error(err.response?.data?.error || t('kyc.submitFailed'));
+        toast.error(apiErrorMessage(err) || t('kyc.submitFailed'));
       }
     } finally {
       setSubmitting(false);
@@ -352,7 +345,7 @@ export default function KYCVerification() {
                       />
                     </div>
                     <div>
-                      <label htmlFor="kyc-document" className="text-sm text-gray-400 mb-1 block">ID Document (JPEG, PNG or PDF, max 10 MB)</label>
+                      <label htmlFor="kyc-document" className="text-sm text-gray-400 mb-1 block">{t('kyc.documentLabel')}</label>
                       <input
                         id="kyc-document"
                         type="file"
@@ -366,7 +359,7 @@ export default function KYCVerification() {
                       {fieldErrors.document && <p role="alert" className="text-red-400 text-xs mt-1">{fieldErrors.document}</p>}
                     </div>
                     <div>
-                      <label htmlFor="kyc-doc-expiry" className="text-sm text-gray-400 mb-1 block">Document Expiry Date</label>
+                      <label htmlFor="kyc-doc-expiry" className="text-sm text-gray-400 mb-1 block">{t('kyc.documentExpiry')}</label>
                       <input
                         id="kyc-doc-expiry"
                         type="date"
@@ -407,11 +400,11 @@ export default function KYCVerification() {
                         <span className="text-white">{form.id_number || "—"}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-gray-400">Document</span>
+                        <span className="text-gray-400">{t('kyc.documentLabel')}</span>
                         <span className="text-white">{form.document_file?.name || "—"}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-gray-400">Expiry Date</span>
+                        <span className="text-gray-400">{t('kyc.documentExpiry')}</span>
                         <span className="text-white">{form.document_expiry_date || "—"}</span>
                       </div>
                       {["id_type", "id_number", "date_of_birth"].map((f) => fieldErrors[f] && (

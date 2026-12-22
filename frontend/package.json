@@ -34,6 +34,8 @@
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "autoprefixer": "^10.4.16",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.2.10",
     "postcss": "^8.4.32",
     "tailwindcss": "^3.3.6"
   },
@@ -48,7 +50,16 @@
     "format": "prettier --write \"**/*.{js,jsx,json,md,html,css}\"",
     "format:check": "prettier --check \"**/*.{js,jsx,json,md,html,css}\"",
     "i18n:check": "node scripts/check-translation-parity.js",
-    "i18n:stub": "node scripts/generate-translation-stub.js"
+    "i18n:stub": "node scripts/generate-translation-stub.js",
+    "prepare": "cd .. && husky frontend/.husky"
+  },
+  "lint-staged": {
+    "*.{js,jsx}": [
+      "eslint --no-eslintrc -c .eslintrc.build.js --max-warnings=0"
+    ],
+    "src/locales/**/*.json": [
+      "node -e \"const fs=require('fs');const files=process.argv.slice(1);for(const f of files){try{JSON.parse(fs.readFileSync(f,'utf8'));}catch(e){console.error('Invalid JSON in '+f+': '+e.message);process.exit(1);}}\""
+    ]
   },
   "jest": {
     "transformIgnorePatterns": [

@@ -14,10 +14,49 @@
 //! `Paused`). The encoding is verified by unit tests so that already-deployed
 //! contracts keep reading their existing `ContractVersion` values.
 
-use soroban_sdk::{contractimpl, contracttype, symbol_short, Address, BytesN, Env, Symbol};
+use soroban_sdk::{
+    contracterror, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Symbol,
+};
+//!
+//! ## Reserved error codes (900–999)
+//!
+//! Governance failures panic with [`GovernanceError`], whose codes live in the
+//! reserved range 900–999. Contract-specific `Error` enums must not use codes
+//! in this range, so `Error(Contract, #903)` always means "contract paused"
+//! regardless of which contract raised it.
+
+use soroban_sdk::{
+    contracterror, contractimpl, contracttype, panic_with_error, symbol_short, Address, BytesN,
+    Env, Symbol,
+};
+
+/// Errors raised by the shared governance logic. Codes 900–999 are reserved
+/// for this enum across every AfriPay contract.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum GovernanceError {
+    UpgradeAlreadyPending = 900,
+    TimelockNotElapsed = 901,
+    NoPendingUpgrade = 902,
+    ContractPaused = 903,
+    AlreadyPaused = 904,
+    NotPaused = 905,
+    InvalidMigrationVersion = 906,
+}
 
 /// Number of seconds an upgrade must wait before it can be executed.
 pub const UPGRADE_TIMELOCK_SECS: u64 = 48 * 60 * 60;
+
+/// Typed errors returned by the shared governance entry points.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum GovError {
+    /// `migrate` was called with a version that is not greater than the stored
+    /// version (same version re-run, or a downgrade).
+    VersionNotAdvancing = 1,
+}
 
 /// Storage keys used by the shared governance implementation.
 ///
@@ -47,7 +86,7 @@ pub trait AdminStore {
 
 /// Propose a new wasm hash for installation.
 ///
-/// Panics with `"Upgrade already pending; cancel it first"` if an upgrade is
+/// Panics with [`GovernanceError::UpgradeAlreadyPending`] if an upgrade is
 /// already pending. A pending upgrade must be explicitly cancelled via
 /// [`cancel_upgrade`] before a new one can be proposed, so that watchers who
 /// reviewed the previous hash are never silently bypassed.
@@ -58,7 +97,7 @@ pub fn propose_upgrade<T: AdminStore>(
     T::admin(env).require_auth();
 
     if env.storage().persistent().has(&GovKey::PendingUpgrade) {
-        panic!("Upgrade already pending; cancel it first");
+        panic_with_error!(env, GovernanceError::UpgradeAlreadyPending);
     }
 
     let eta = env.ledger().timestamp() + UPGRADE_TIMELOCK_SECS;
@@ -102,10 +141,10 @@ pub fn execute_upgrade<T: AdminStore>(env: &Env) -> Result<(), soroban_sdk::Erro
         .storage()
         .persistent()
         .get(&GovKey::PendingUpgrade)
-        .expect("No pending upgrade");
+        .unwrap_or_else(|| panic_with_error!(env, GovernanceError::NoPendingUpgrade));
 
     if env.ledger().timestamp() < pending.eta {
-        panic!("Upgrade timelock not elapsed");
+        panic_with_error!(env, GovernanceError::TimelockNotElapsed);
     }
 
     env.storage().persistent().remove(&GovKey::PendingUpgrade);
@@ -125,7 +164,10 @@ pub fn get_pending_upgrade(env: &Env) -> Option<PendingUpgrade> {
 
 /// Migrate the contract to a new version.
 ///
-/// Idempotent: calling `migrate` with the version already stored is a no-op.
+/// Requires `new_version > stored version`. Calling `migrate` again with the
+/// same version, or with a lower one (downgrade), returns
+/// [`GovError::VersionNotAdvancing`] and leaves storage untouched, so a
+/// migration can never be re-applied.
 pub fn migrate<T: AdminStore>(env: &Env, new_version: u32) -> Result<(), soroban_sdk::Error> {
     T::admin(env).require_auth();
 
@@ -136,7 +178,7 @@ pub fn migrate<T: AdminStore>(env: &Env, new_version: u32) -> Result<(), soroban
         .unwrap_or(0);
 
     if new_version <= current {
-        return Ok(());
+        return Err(GovError::VersionNotAdvancing.into());
     }
 
     env.storage()
@@ -179,10 +221,10 @@ pub fn paused(env: &Env) -> bool {
         .unwrap_or(false)
 }
 
-/// Panic if the contract is paused.
+/// Panic with [`GovernanceError::ContractPaused`] if the contract is paused.
 pub fn require_not_paused(env: &Env) {
     if paused(env) {
-        panic!("Contract is paused");
+        panic_with_error!(env, GovernanceError::ContractPaused);
     }
 }
 
@@ -359,16 +401,16 @@ mod test {
     }
 
     #[test]
-    fn migrate_is_idempotent() {
+    fn migrate_rejects_same_or_lower_version() {
         let (_env, client, _admin) = setup();
         assert_eq!(client.get_contract_version(), 0);
         client.migrate(&2);
         assert_eq!(client.get_contract_version(), 2);
-        // Re-running with the same version is a no-op.
-        client.migrate(&2);
+        // Re-running with the same version is rejected with a typed error.
+        assert!(client.try_migrate(&2).is_err());
         assert_eq!(client.get_contract_version(), 2);
-        // Lower versions do not downgrade.
-        client.migrate(&1);
+        // Lower versions (downgrades) are rejected.
+        assert!(client.try_migrate(&1).is_err());
         assert_eq!(client.get_contract_version(), 2);
     }
 

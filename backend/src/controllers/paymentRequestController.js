@@ -1,14 +1,24 @@
 const { v4: uuidv4 } = require('uuid');
 const db = require('../db');
 const { verifyIncomingPayment } = require('../services/stellar');
+const paymentRequestValidators = require('../validators/paymentRequestValidators');
 
 async function create(req, res, next) {
   try {
-    const { amount, asset = 'XLM', memo } = req.body;
+    const { amount, asset = 'XLM', memo, expires_in_hours } = req.body;
     const userId = req.user.userId;
 
-    if (!amount || parseFloat(amount) <= 0) {
-      return res.status(400).json({ error: 'Amount must be greater than 0' });
+    // Cap open (unpaid, uncancelled, unexpired) requests per user (BE-223).
+    const openResult = await db.query(
+      `SELECT COUNT(*)::int AS count FROM payment_requests
+       WHERE requester_id = $1 AND claimed IS NOT TRUE
+         AND status IS DISTINCT FROM 'cancelled' AND expires_at > NOW()`,
+      [userId]
+    );
+    if (openResult.rows[0].count >= paymentRequestValidators.MAX_OPEN_REQUESTS_PER_USER) {
+      return res.status(429).json({
+        error: 'Too many open payment requests. Cancel or wait for existing requests to expire.',
+      });
     }
 
     // Get requester's wallet
@@ -21,8 +31,9 @@ async function create(req, res, next) {
     }
     const requesterWallet = walletResult.rows[0].public_key;
 
-    // Create payment request with 7-day expiry
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    // Expiry defaults to 7 days; expires_in_hours (validated 1–720) overrides it.
+    const expiryHours = expires_in_hours !== undefined ? Number(expires_in_hours) : 7 * 24;
+    const expiresAt = new Date(Date.now() + expiryHours * 60 * 60 * 1000);
     const requestId = uuidv4();
 
     await db.query(

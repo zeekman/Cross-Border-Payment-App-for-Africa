@@ -31,11 +31,25 @@ the shared crate instead of in nine copies.
 | `upgrade(admin, new_wasm_hash) -> u64` | admin | Alias of `propose_upgrade`. Upgrades are **never** applied instantly. |
 | `cancel_upgrade(admin)` | admin | Removes the pending upgrade; emits `UpgradeCancelled(hash)`. |
 | `execute_upgrade(admin)` | admin | Panics with `Upgrade timelock has not expired` before `eta`; afterwards swaps the WASM and emits `Upgraded(hash)` — the event carries **only the new WASM hash**, never a version (the running code is still the old binary, so any version it reported would be wrong). |
-| `cancel_upgrade(admin)` | admin | Removes the pending upgrade; emits `UpgradeCancelled(hash)`. Required before a new proposal can replace an existing one. |
-| `execute_upgrade(admin)` | admin | Panics with `Upgrade timelock has not expired` before `eta`; afterwards swaps the WASM and emits `Upgraded(hash, CONTRACT_VERSION)`. |
 | `get_pending_upgrade() -> Option<PendingUpgrade>` | — | The pending `{ new_wasm_hash, eta }`, if any. |
-| `migrate(admin)` | admin | Idempotent; runs every intermediate migration step exactly once and bumps the stored version to the new WASM's `CONTRACT_VERSION`; emits `Migrated { from_version, to_version }`. |
+| `migrate(admin)` | admin | Runs every intermediate migration step exactly once and bumps the stored version to the new WASM's `CONTRACT_VERSION`; emits `Migrated { from_version, to_version }`. **Rejects** a stored version that is already `>= CONTRACT_VERSION` (re-run or downgrade) with a typed error (`VersionNotAdvancing` in the shared crate, `Error::…` in per-contract copies — see [Per-contract status](#per-contract-status)). |
 | `get_contract_version() -> u32` | — | Stored contract version (`0` before the first `migrate`). |
+
+### Admin rotation
+
+Every contract, including `agent-escrow`, rotates its admin only through the
+delayed two-step flow, so a compromised or mistaken rotation can be seen and
+cancelled before it takes effect:
+
+1. `propose_admin(admin, new_admin)` — current admin proposes; returns the
+   earliest acceptance time (`now + ADMIN_ROTATION_DELAY`, 24 hours).
+2. `cancel_admin_proposal(admin)` — current admin may cancel during the delay.
+3. `accept_admin(new_admin)` — the proposed admin accepts after the delay;
+   it fails before then.
+
+`agent-escrow::update_admin` (instant rotation) is compiled only with
+`cfg(test)` or the `testutils` feature and is not in the production WASM.
+Backend code and scripts must not call it.
 
 ### `execute_upgrade` must be followed by `migrate`
 
@@ -151,14 +165,54 @@ those names for a different purpose. The encoding is byte-identical to the
 pre-extraction copies, so already-deployed contracts keep reading their stored
 `ContractVersion`.
 
+## Rollback Plan
+
+Upgrades cannot be undone in place. There are two distinct failure modes:
+
+1. **Failure before `execute_upgrade`** (bad build, bad test results, review
+   finds a problem): run `upgrade.sh cancel <contract>`. Nothing has changed
+   on-chain; no rollback is needed.
+2. **Failure after `execute_upgrade` / `migrate`**: a rollback is a *new*
+   proposal of the previous WASM hash, subject to the full 48 h timelock. Keep
+   the previous WASM hash and its source tag recorded before proposing. Rolling
+   back the code is only safe if the migration was **additive** (new keys, no
+   changed or removed layouts). The stored `ContractVersion` is **not**
+   lowered by a rollback, so the old code's `migrate` will refuse to run again;
+   if the old code must read data written by the new layout, the migration
+   itself must be reversed by a forward migration, not by re-running the old one.
+   If a migration rewrote data destructively, treat it as a one-way door: fix
+   forward with a new migration step and a new WASM, not a rollback.
+3. Before executing any upgrade, export contract storage (see Safety
+   Considerations) so the pre-migration state can be reconstructed off-chain.
+
 ## Safety Considerations
 
 1. **Always test first** on testnet before mainnet.
 2. **Back up state** (export contract storage) before upgrading.
 3. **Monitor** `UpgradeProposed` events — an unexpected proposal is a signal
    to pause and investigate; users have 48 h to exit.
-4. Upgrades are **irreversible**; a rollback is a new proposal of the old
-   WASM hash, subject to the same timelock.
+4. Upgrades are **irreversible** in place; see [Rollback Plan](#rollback-plan).
+
+## Per-contract status
+
+The shared `afripay-governance` crate is the reference implementation of
+`migrate` and its typed rejection error. Its `migrate(new_version)` returns
+`VersionNotAdvancing` for a same or lower version. Each contract currently
+carries its own `src/governance.rs` copy with a `migrate(admin)` entry point,
+and those copies are **not yet aligned**: several still treat a same-version
+re-run as a silent no-op instead of a typed error. Aligning them (add an error
+variant in each `errors.rs`, return it when `from_version >= CONTRACT_VERSION`,
+and update the tests that re-run `migrate`) is required before the
+"re-run rejected" guarantee holds on-chain for that contract. Per-contract
+upgrade-with-data tests are also still outstanding.
+
+Per-contract migration steps for any release:
+
+1. Bump `CONTRACT_VERSION` in `src/governance.rs`.
+2. Add a `migrate_vN_to_vN+1` function and its arm in `migrate` for each skipped version.
+3. Keep the change additive where possible (see Rollback Plan).
+4. `upgrade.sh execute <contract>` checks the on-chain version against the
+   `CONTRACT_VERSION` in source and exits non-zero on mismatch.
 
 ## Further Reading
 

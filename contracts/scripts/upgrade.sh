@@ -27,6 +27,8 @@ NC='\033[0m'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACTS_DIR="$(dirname "$SCRIPT_DIR")"
+# shellcheck source=changelog-check.sh
+source "$SCRIPT_DIR/changelog-check.sh"
 NETWORK="${STELLAR_NETWORK:-testnet}"
 CLI="${SOROBAN_CLI:-stellar}"
 VALID_CONTRACTS="escrow agent-escrow dispute-resolution fee-distributor kyc-attestation loyalty-token multisig-approval recurring-payments savings-vault"
@@ -52,9 +54,36 @@ contract_id() {
   echo "${!var}"
 }
 
+# The CONTRACT_VERSION the new WASM will report after migrate. Read from the
+# contract source (governance.rs is authoritative; lib.rs is a fallback).
+expected_version() {
+  local dir="$CONTRACTS_DIR/$1" src v
+  for src in "$dir/src/governance.rs" "$dir/src/lib.rs"; do
+    [ -f "$src" ] || continue
+    v=$(sed -n 's/^pub const CONTRACT_VERSION: u32 = \([0-9][0-9]*\);.*/\1/p' "$src" | head -1)
+    if [ -n "$v" ]; then
+      echo "$v"
+      return 0
+    fi
+  done
+  log_error "CONTRACT_VERSION not found in $1 source"
+}
+
 invoke() {
   local id=$1; shift
   "$CLI" contract invoke --id "$id" --source "$SOROBAN_ADMIN_KEYPAIR" --network "$NETWORK" -- "$@"
+}
+
+# Prints the built WASM's SHA-256 and compares it with the changelog entry for
+# this contract's CONTRACT_VERSION. Warns on mismatch; never aborts the build.
+check_release_hash() {
+  local contract=$1 wasm=$2 version hash
+  version=$(contract_version "$CONTRACTS_DIR/$contract") || {
+    log_info "WARNING: could not read CONTRACT_VERSION for $contract; changelog not checked"
+    return 0
+  }
+  hash=$(sha256sum "$wasm" | awk '{print $1}')
+  check_changelog "$CONTRACTS_DIR/CHANGELOG.md" "$contract" "$version" "$hash"
 }
 
 build_contract() {
@@ -66,6 +95,7 @@ build_contract() {
   wasm=$(ls "$dir"/target/wasm32-unknown-unknown/release/*.wasm 2>/dev/null | head -1)
   [ -f "$wasm" ] || log_error "WASM build failed for $1"
   log_success "Contract built: $wasm"
+  check_release_hash "$1" "$wasm"
   echo "$wasm"
 }
 
@@ -106,13 +136,17 @@ main() {
       # invocation ends) and emits no version. migrate must run in the SAME
       # deployment run so the new code's per-version steps execute and the
       # on-chain ContractVersion is advanced.
+      local expected version
+      expected=$(expected_version "$contract")
       invoke "$id" execute_upgrade --admin "$ADMIN_ADDRESS"
-      log_info "Running migrate in the new code..."
+      log_info "Running migrate in the new code (target version $expected)..."
       invoke "$id" migrate --admin "$ADMIN_ADDRESS"
-      local version
       version=$(invoke "$id" get_contract_version | tail -1)
       log_info "On-chain contract version after migrate: $version"
-      log_success "Upgrade executed and migrated"
+      if [ "$version" != "$expected" ]; then
+        log_error "Version mismatch for $contract: on-chain=$version, expected=$expected. Do NOT re-run migrate blindly; investigate first (see UPGRADING.md, Rollback)."
+      fi
+      log_success "Upgrade executed and migrated to v$expected"
       ;;
     cancel)
       invoke "$id" cancel_upgrade --admin "$ADMIN_ADDRESS"
