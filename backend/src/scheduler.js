@@ -22,6 +22,7 @@ const { cleanupOldNotifications } = require('./jobs/cleanupOldNotifications');
 const { checkKycDocumentExpiry } = require('./jobs/kycExpiryJob');
 const { runKycDocumentRetention } = require('./jobs/kycDocumentRetentionJob');
 const { reconcileTransactionConfirmations } = require('./jobs/transactionConfirmationJob');
+const paymentRequestCleanupJob = require('./jobs/paymentRequestCleanupJob');
 const { expirePendingReferralRewards } = require('./services/referralRewardService');
 
 // Configurable cron expressions — fall back to sensible defaults
@@ -31,10 +32,12 @@ const EXPIRY_CRON               = process.env.CRON_CLAIMABLE_EXPIRY     || '*/15
 const OFFER_SYNC_CRON           = process.env.CRON_OFFER_SYNC           || '*/2 * * * *';
 const PUSH_RETRY_CRON           = process.env.CRON_PUSH_RETRY           || '* * * * *';
 const KYC_EXPIRY_CRON           = process.env.CRON_KYC_EXPIRY           || '0 0 * * *';
+const KYC_RETENTION_CRON        = process.env.CRON_KYC_RETENTION        || '30 2 * * *';
 const ANALYTICS_REFRESH_CRON    = process.env.CRON_ANALYTICS_REFRESH    || '0 * * * *';
 const LOYALTY_MINT_CRON         = process.env.CRON_LOYALTY_MINT         || '* * * * *';
 const FEE_CONFIG_ACTIVATE_CRON  = process.env.CRON_FEE_CONFIG_ACTIVATE  || '* * * * *';
 const NOTIFICATION_CLEANUP_CRON = process.env.CRON_NOTIFICATION_CLEANUP || '0 2 * * *';
+const PAYMENT_REQUEST_CLEANUP_CRON = process.env.PAYMENT_REQUEST_CLEANUP_CRON || '0 * * * *';
 const FEE_CONFIG_REMINDER_CRON  = process.env.CRON_FEE_CONFIG_REMINDER  || '0 * * * *';
 const TX_CONFIRMATION_CRON      = process.env.CRON_TX_CONFIRMATION_RECONCILIATION || '* * * * *';
 const REFERRAL_REWARD_EXPIRY_CRON = process.env.CRON_REFERRAL_REWARD_EXPIRY || '0 * * * *';
@@ -170,6 +173,7 @@ function startScheduler() {
   register('syncOfferEvents', OFFER_SYNC_CRON, syncOfferEvents);
   register('pushRetryQueue', PUSH_RETRY_CRON, () => processRetryQueue(db), { lockTtlMs: 55 * 1000 });
   register('kycExpiryJob', KYC_EXPIRY_CRON, checkKycDocumentExpiry);
+  register('kycDocumentRetentionJob', KYC_RETENTION_CRON, runKycDocumentRetention);
   register('loyaltyMintJob', LOYALTY_MINT_CRON, processLoyaltyMintQueue, { lockTtlMs: 55 * 1000 });
 
   const { refreshDailyAggregates } = require('./services/analyticsRefresh');
@@ -181,6 +185,7 @@ function startScheduler() {
   register('activateScheduledFeeConfigs', FEE_CONFIG_ACTIVATE_CRON, activateScheduledFeeConfigs, { lockTtlMs: 55 * 1000 });
   register('remindScheduledFeeConfigs', FEE_CONFIG_REMINDER_CRON, remindScheduledFeeConfigs);
   register('cleanupOldNotifications', NOTIFICATION_CLEANUP_CRON, cleanupOldNotifications);
+  register('paymentRequestCleanup', PAYMENT_REQUEST_CLEANUP_CRON, paymentRequestCleanupJob.run);
   register('transactionConfirmationReconciliation', TX_CONFIRMATION_CRON, reconcileTransactionConfirmations, { lockTtlMs: 55 * 1000 });
   register('expirePendingReferralRewards', REFERRAL_REWARD_EXPIRY_CRON, expirePendingReferralRewards);
 }
