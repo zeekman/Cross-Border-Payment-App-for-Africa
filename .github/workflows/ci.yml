@@ -475,6 +475,46 @@ jobs:
           cargo audit --file "$(dirname "$manifest")/Cargo.lock" || true
         done
 
+  # Drift detection: regenerating the typed contract bindings from the contract
+  # sources must produce exactly what is committed under
+  # backend/src/contracts/generated/. Fails when a contract interface changed
+  # without regenerating (see the "Changing a contract interface" section of
+  # contracts/README.md).
+  bindings-drift:
+    name: Contract bindings up to date
+    runs-on: ubuntu-latest
+
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_TARGET_DIR: contracts/target
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+
+    - name: Cache cargo registry and stellar CLI
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          ~/.cargo/bin/stellar
+          contracts/target
+        key: ${{ runner.os }}-bindings-${{ hashFiles('contracts/**/Cargo.toml', '**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-bindings-
+
+    - name: Install stellar CLI
+      run: |
+        command -v stellar >/dev/null 2>&1 || cargo install --locked stellar-cli
+
+    - name: Regenerate bindings and fail on drift
+      run: bash contracts/scripts/generate-bindings.sh --check
+
   # FE-219: End-to-end coverage for every step-up money flow (send, path send,
   # swap, escrow create/cancel, batch, savings deposit, scheduled create).
   # This job is a REQUIRED status check on `main` (see branch protection); it
