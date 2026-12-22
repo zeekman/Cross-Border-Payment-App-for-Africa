@@ -59,6 +59,9 @@ function mapSorobanError(err, contract) {
   if (codeMatch && contract && table[contract]?.codes?.[codeMatch[1]]) {
     return { ...table[contract].codes[codeMatch[1]], raw };
   }
+  if (codeMatch && table.common?.codes?.[codeMatch[1]]) {
+    return { ...table.common.codes[codeMatch[1]], raw };
+  }
 
   for (const c of contracts) {
     const m = matchPanics(table[c]?.panics, lower);

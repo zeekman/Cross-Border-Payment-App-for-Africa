@@ -308,8 +308,26 @@ async function revokeAllSessions(req, res, next) {
   }
 }
 
+// Revoke every session and refresh token for a user, including the caller's
+// (used when the account itself is closed, BE-232).
+async function revokeAllUserSessions(userId) {
+  const { rows } = await db.query(
+    `UPDATE sessions SET is_active = FALSE
+     WHERE user_id = $1 AND is_active = TRUE
+     RETURNING token_jti, family_id`,
+    [userId]
+  );
+  await revokeFamilies(rows);
+  await db.query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [userId]);
+  for (const row of rows) {
+    if (row.token_jti) await blacklistJti(row.token_jti, 24 * 3600);
+  }
+  return rows.length;
+}
+
 module.exports = {
   recordSession,
+  revokeAllUserSessions,
   touchSession,
   isSessionValid,
   isJtiBlacklisted,

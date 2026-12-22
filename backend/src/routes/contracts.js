@@ -8,6 +8,7 @@ const { body, param, query, validationResult } = require('express-validator');
 const { getContractEvents } = require('../jobs/contractEventIndexer');
 const authMiddleware = require('../middleware/auth');
 const { getContractState } = require('../services/contractState');
+const { isValidContractId } = require('../utils/stellarAddress');
 const { partialRelease } = require('../controllers/agentEscrowController');
 const rateLimit = require('express-rate-limit');
 
@@ -22,7 +23,7 @@ const knownContractIds = () => new Set(
 );
 
 const requireKnownContract = (req, res, next) => {
-  if (!/^C[A-Z0-9]{55}$/.test(req.params.contractId)) {
+  if (!isValidContractId(req.params.contractId)) {
     return res.status(400).json({ error: 'Invalid contract ID format' });
   }
   if (!knownContractIds().has(req.params.contractId)) {
@@ -123,7 +124,7 @@ router.get('/:contractId/state', readLimiter, requireKnownContract, getContractS
 async function getContractStateHandler(req, res, next) {
   try {
     const { contractId } = req.params;
-    if (!contractId.match(/^C[A-Z0-9]{55}$/)) {
+    if (!isValidContractId(contractId)) {
       return res.status(400).json({ error: 'Invalid contract ID format' });
     }
     res.json(await getContractState(contractId));
@@ -131,8 +132,6 @@ async function getContractStateHandler(req, res, next) {
     next(err);
   }
 }
-
-router.get('/:contractId/state', getContractStateHandler);
 
 /**
  * POST /api/contracts/escrow/:id/partial-release

@@ -1,7 +1,7 @@
 const db = require('../db');
 const logger = require('../utils/logger');
 const { findConfigsDueForReminder, markReminderSent } = require('../services/feeConfigService');
-const { persistAndBroadcast } = require('../services/notificationInbox');
+const { notify } = require('../services/notify');
 
 // How far ahead of activation admins get reminded, configurable via env.
 const REMINDER_WINDOW_HOURS = parseInt(process.env.FEE_CONFIG_REMINDER_WINDOW_HOURS, 10) || 24;
@@ -30,11 +30,18 @@ async function remindScheduledFeeConfigs() {
 
     for (const admin of admins) {
       try {
-        await persistAndBroadcast(admin.id, 'fee_config_reminder', title, body, {
-          fee_config_id: config.id,
-          fee_type: config.fee_type,
-          asset_code: config.asset_code,
-          effective_from: config.effective_from,
+        await notify(admin.id, 'system_update', {
+          inbox: {
+            type: 'fee_config_reminder',
+            title,
+            body,
+            data: {
+              fee_config_id: config.id,
+              fee_type: config.fee_type,
+              asset_code: config.asset_code,
+              effective_from: config.effective_from,
+            },
+          },
         });
       } catch (err) {
         logger.warn('remindScheduledFeeConfigs: failed to notify admin', {

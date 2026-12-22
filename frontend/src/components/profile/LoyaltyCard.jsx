@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Gift } from 'lucide-react';
+import { Gift, ArrowRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import api from '../../utils/api';
 import { apiErrorMessage } from '../../utils/apiError';
@@ -52,9 +53,18 @@ export default function LoyaltyCard() {
     <>
       {/* Loyalty Points (issue #480) */}
       <div className="bg-gray-900 rounded-2xl p-5">
-        <div className="flex items-center gap-2 mb-1">
-          <Gift size={16} className="text-primary-400" />
-          <h3 className="font-semibold text-white">{t('loyalty.title')}</h3>
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <div className="flex items-center gap-2">
+            <Gift size={16} className="text-primary-400" />
+            <h3 className="font-semibold text-white">{t('loyalty.title')}</h3>
+          </div>
+          <Link
+            to="/rewards"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-primary-400 hover:text-primary-300 transition-colors"
+          >
+            {t('loyalty.viewRewards')}
+            <ArrowRight size={14} />
+          </Link>
         </div>
 
         {loyaltyLoading ? (

@@ -81,6 +81,17 @@ pub struct EscrowParams {
     pub max_fee_bps: u32,
 }
 
+/// Returned by `validate_batch`: the first batch item that would fail
+/// `batch_create_escrow`, and the `Error` code it would panic with.
+#[derive(Debug, Clone)]
+#[contracttype]
+pub struct BatchItemFailure {
+    /// Zero-based index into the `escrows` vector.
+    pub index: u32,
+    /// Discriminant of the `Error` that `batch_create_escrow` would raise.
+    pub code: u32,
+}
+
 #[derive(Debug, Clone)]
 #[contracttype]
 pub struct DeliveryConfirmed {
@@ -344,6 +355,11 @@ const MAX_ESCROW_AMOUNT: i128 = 10_000_000_000_000;
 /// Default KYC tier required for escrow creation: `afripay_types::KycTier::Basic`.
 const DEFAULT_REQUIRED_KYC_TIER: u32 = 0;
 
+/// Maximum number of escrows in one `batch_create_escrow` call. Sized so a
+/// full batch with KYC checks enabled (2 cross-contract calls per item) stays
+/// inside the transaction budget. Exposed via `get_max_batch_size`.
+pub const MAX_BATCH_SIZE: u32 = 20;
+
 fn require_admin(env: &Env, admin: &Address) {
     bump_instance(env);
     admin.require_auth();
@@ -429,6 +445,30 @@ fn is_kyc_verified(env: &Env, wallet: &Address) -> bool {
             }
         }
     }
+}
+
+/// Non-panicking per-item validation shared by `batch_create_escrow` and
+/// `validate_batch`. Mirrors the checks `create_escrow` performs.
+fn check_escrow_params(env: &Env, sender: &Address, params: &EscrowParams) -> Result<(), Error> {
+    if params.amount < MIN_ESCROW_AMOUNT {
+        return Err(Error::AmountBelowMinimum);
+    }
+    if params.amount > MAX_ESCROW_AMOUNT {
+        return Err(Error::AmountAboveMaximum);
+    }
+    if platform_fee_bps(env) > params.max_fee_bps {
+        return Err(Error::PlatformFeeExceedsMax);
+    }
+    if sender == &params.recipient || sender == &params.agent || params.recipient == params.agent {
+        return Err(Error::PartiesNotDistinct);
+    }
+    if !is_kyc_verified(env, sender) {
+        return Err(Error::SenderKycRequired);
+    }
+    if !is_kyc_verified(env, &params.agent) {
+        return Err(Error::AgentKycRequired);
+    }
+    Ok(())
 }
 
 #[contract]
@@ -1522,16 +1562,22 @@ impl EscrowContract {
 
     /// Batch create multiple escrows in a single transaction.
     ///
+    /// The whole batch is atomic: every item (amount, fee guard, distinct
+    /// parties, sender and agent KYC) is validated before any USDC moves, so
+    /// one bad item reverts the entire call with no balances changed. Use
+    /// `validate_batch` to find which item index fails.
+    ///
     /// # Arguments
     /// * `sender`  — Payer; must authorise this call.
-    /// * `escrows` — Vector of escrow parameters (max 20).
+    /// * `escrows` — Vector of escrow parameters (1 to `MAX_BATCH_SIZE`).
     ///
     /// # Returns
     /// First escrow ID created.
     ///
     /// # Panics
-    /// * If batch size exceeds 20
-    /// * If any escrow has invalid parameters
+    /// * If batch size exceeds `MAX_BATCH_SIZE` (`BatchTooLarge`)
+    /// * If batch is empty (`BatchEmpty`)
+    /// * If any escrow has invalid parameters or fails KYC
     /// * If sender doesn't have sufficient USDC for total amount
     pub fn batch_create_escrow(
         env: Env,
@@ -1542,7 +1588,7 @@ impl EscrowContract {
         sender.require_auth();
 
         let batch_size = escrows.len();
-        if batch_size > 20 {
+        if batch_size > MAX_BATCH_SIZE {
             panic_with_error!(env, Error::BatchTooLarge);
         }
         if batch_size == 0 {
@@ -1552,18 +1598,8 @@ impl EscrowContract {
         // Validate all escrows before creating any
         let mut total_amount: i128 = 0;
         for escrow_params in escrows.iter() {
-            if escrow_params.amount < MIN_ESCROW_AMOUNT {
-                panic_with_error!(env, Error::AmountBelowMinimum);
-            }
-            if escrow_params.amount > MAX_ESCROW_AMOUNT {
-                panic_with_error!(env, Error::AmountAboveMaximum);
-            }
-            fee_for_new_escrow(&env, escrow_params.max_fee_bps);
-            if sender == escrow_params.recipient
-                || sender == escrow_params.agent
-                || escrow_params.recipient == escrow_params.agent
-            {
-                panic_with_error!(env, Error::PartiesNotDistinct);
+            if let Err(err) = check_escrow_params(&env, &sender, &escrow_params) {
+                panic_with_error!(env, err);
             }
             total_amount += escrow_params.amount;
         }
@@ -1642,6 +1678,33 @@ impl EscrowContract {
         );
 
         first_id
+    }
+
+    /// Read-only pre-check for `batch_create_escrow`. Runs the same per-item
+    /// validation without transferring or writing anything.
+    ///
+    /// Returns `None` if every item passes, otherwise the first failing item's
+    /// index and error code. Does not check batch size; compare against
+    /// `get_max_batch_size` first.
+    pub fn validate_batch(
+        env: Env,
+        sender: Address,
+        escrows: soroban_sdk::Vec<EscrowParams>,
+    ) -> Option<BatchItemFailure> {
+        for (index, escrow_params) in escrows.iter().enumerate() {
+            if let Err(err) = check_escrow_params(&env, &sender, &escrow_params) {
+                return Some(BatchItemFailure {
+                    index: index as u32,
+                    code: err as u32,
+                });
+            }
+        }
+        None
+    }
+
+    /// Maximum batch size accepted by `batch_create_escrow`.
+    pub fn get_max_batch_size(_env: Env) -> u32 {
+        MAX_BATCH_SIZE
     }
 
     /// Set the KYC contract address, enabling KYC checks on escrow creation.

@@ -24,6 +24,7 @@ export default function ScheduledPayments() {
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [view, setView] = useState('list'); // 'list' | 'calendar'
   const [form, setForm] = useState({
     recipient_wallet: '',
@@ -80,6 +81,7 @@ export default function ScheduledPayments() {
 
     const stepUpToken = await requestStepUp();
     if (!stepUpToken) return;
+    setSubmitting(true);
     try {
       await api.post('/scheduled-payments', {
         execute_at: new Date(Date.now() + 3600000).toISOString(),
@@ -95,6 +97,8 @@ export default function ScheduledPayments() {
       fetchPayments();
     } catch (err) {
       toast.error(apiErrorMessage(err));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -132,7 +136,7 @@ export default function ScheduledPayments() {
         <ArrowLeft size={18} /> {t('common.back')}
       </button>
 
-      <ContractStatusBanners states={contractStates} />
+      {contractPaused && <ContractStatusBanners states={contractStates} />}
 
       <div className="flex items-center justify-between mb-6">
         <h2 className="text-2xl font-bold text-white">{t('scheduled.title', 'Scheduled Payments')}</h2>
@@ -197,9 +201,12 @@ export default function ScheduledPayments() {
             className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-white placeholder-gray-500 text-sm"
           />
           <div className="flex gap-2">
-            <button type="submit" disabled={contractPaused} className="disabled:opacity-50 flex-1 bg-primary-500 hover:bg-primary-600 text-white py-2 rounded-lg text-sm font-medium">
-              Create
-            <button type="submit" data-testid="scheduled-submit" className="flex-1 bg-primary-500 hover:bg-primary-600 text-white py-2 rounded-lg text-sm font-medium">
+            <button
+              type="submit"
+              data-testid="scheduled-submit"
+              disabled={contractPaused || submitting}
+              className="disabled:opacity-50 flex-1 bg-primary-500 hover:bg-primary-600 text-white py-2 rounded-lg text-sm font-medium"
+            >
               {t('scheduled.create', 'Create')}
             </button>
             <button type="button" onClick={() => setShowForm(false)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-2 rounded-lg text-sm">
