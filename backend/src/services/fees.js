@@ -2,10 +2,17 @@ const { getActiveConfig } = require('./feeConfigService');
 const { depositFee } = require('./feeDistributor');
 const { getAssetContractAddress } = require('./stellar');
 const logger = require('../utils/logger');
+const { withSpan } = require('../utils/tracing');
 
 const FALLBACK_PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '250', 10);
 
 async function buildFeeBreakdown(grossAmount, asset = 'XLM', feeCharged = null) {
+  return withSpan('fee.buildBreakdown', () => _buildFeeBreakdown(grossAmount, asset, feeCharged), {
+    'fee.asset': asset,
+  });
+}
+
+async function _buildFeeBreakdown(grossAmount, asset = 'XLM', feeCharged = null) {
   const gross = Number(grossAmount);
   let feeBps = FALLBACK_PLATFORM_FEE_BPS;
   let minFee = 0;

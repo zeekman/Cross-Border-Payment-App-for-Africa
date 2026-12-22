@@ -2,6 +2,7 @@ const express = require('express');
 const { body, validationResult } = require('express-validator');
 const auth = require('../middleware/auth');
 const { requireStepUp } = require('../middleware/requireStepUp');
+const idempotency = require('../middleware/idempotency');
 const StellarSdk = require('@stellar/stellar-sdk');
 const { create, list, update, delete: delete_ } = require('../controllers/scheduledPaymentController');
 
@@ -88,6 +89,7 @@ router.post(
       }),
   ],
   validate,
+  idempotency,
   requireStepUp,
   create,
 );

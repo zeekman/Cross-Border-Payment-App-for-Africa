@@ -234,6 +234,67 @@ async function sendNotification(subscription, payload, subscriptionId = null, db
 }
 
 // ---------------------------------------------------------------------------
+// Password reset notification
+// ---------------------------------------------------------------------------
+
+/**
+ * Notify a user by web push that their password was reset.
+ * Uses the existing retry queue for delivery guarantees.
+ *
+ * @param {object} dbPool - pg pool used to look up active subscriptions
+ * @param {string} userId - user whose password was reset
+ * @param {object} [meta] - optional metadata (e.g. { ip, userAgent })
+ * @returns {Promise<number>} number of subscriptions notified
+ */
+async function sendPasswordResetPush(dbPool, userId, meta = {}) {
+  if (!dbPool || !userId) return 0;
+
+  let rows;
+  try {
+    const result = await dbPool.query(
+      `SELECT id, endpoint, keys FROM push_subscriptions
+       WHERE user_id = $1 AND active = true`,
+      [userId],
+    );
+    rows = result.rows || [];
+  } catch (e) {
+    logger.warn('Failed to load push subscriptions for password reset notification', { error: e.message });
+    return 0;
+  }
+
+  if (rows.length === 0) return 0;
+
+  const payload = JSON.stringify({
+    title: 'Password reset',
+    body: 'Your password was just reset. If this wasn\'t you, contact support immediately.',
+    tag: 'password-reset',
+    data: {
+      type: 'password_reset',
+      timestamp: new Date().toISOString(),
+      ...(meta.ip ? { ip: meta.ip } : {}),
+      ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
+    },
+  });
+
+  let notified = 0;
+  for (const row of rows) {
+    const subscription = { endpoint: row.endpoint, keys: row.keys };
+    try {
+      await sendNotification(subscription, payload, row.id, dbPool);
+      notified += 1;
+    } catch (err) {
+      // sendNotification already enqueued a retry (or removed a gone endpoint)
+      logger.warn('Password reset push failed — queued for retry', {
+        subscriptionId: row.id,
+        error: err.message,
+      });
+    }
+  }
+
+  return notified;
+}
+
+// ---------------------------------------------------------------------------
 // Retry queue
 // ---------------------------------------------------------------------------
 
@@ -318,6 +379,7 @@ async function getDeadLetter() {
 module.exports = {
   setVapidDetails,
   sendNotification,
+  sendPasswordResetPush,
   processRetryQueue,
   getDeadLetter,
   deactivateSubscription,
