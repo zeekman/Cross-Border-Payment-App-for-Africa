@@ -276,4 +276,157 @@ if (missing.size) {
   for (const [key, file] of missing) console.error(`  ${key}  (${file})`);
   process.exit(1);
 }
-console.log(`Validated ${localeFiles.length} locale file(s); all translation keys exist in en/translation.json`);
+
+// ---------------------------------------------------------------------------
+// Per-locale coverage, placeholder parity and unused-key reporting
+// ---------------------------------------------------------------------------
+
+const COVERAGE_THRESHOLD = (() => {
+  const raw = process.env.I18N_COVERAGE_THRESHOLD;
+  if (raw === undefined || raw === '') return 95;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 100) {
+    console.error(`Invalid I18N_COVERAGE_THRESHOLD "${raw}" (expected a number between 0 and 100).`);
+    process.exit(1);
+  }
+  return n;
+})();
+
+// Flatten a nested translation object into a map of dotted key -> string value.
+// Plural suffixes (_zero, _one, ...) are kept as part of the key.
+function flatten(obj, prefix = '', out = new Map()) {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      flatten(v, key, out);
+    } else {
+      out.set(key, v);
+    }
+  }
+  return out;
+}
+
+// Extract interpolation variable names (e.g. {{amount}}) from a string.
+function placeholders(value) {
+  if (typeof value !== 'string') return new Set();
+  const set = new Set();
+  for (const m of value.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) set.add(m[1]);
+  return set;
+}
+
+function sameSet(a, b) {
+  if (a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+}
+
+const enFlat = flatten(en);
+const enKeys = [...enFlat.keys()];
+
+const localeNames = localeFiles
+  .map((file) => path.basename(path.dirname(file)))
+  .sort((a, b) => (a === 'en' ? -1 : b === 'en' ? 1 : a.localeCompare(b)));
+
+const coverageRows = [];
+const placeholderErrors = [];
+const belowThreshold = [];
+
+for (const locale of localeNames) {
+  const file = path.join(localesDir, locale, 'translation.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const flat = flatten(data);
+
+  const missingKeys = enKeys.filter((k) => !flat.has(k));
+  const present = enKeys.length - missingKeys.length;
+  const pct = enKeys.length === 0 ? 100 : (present / enKeys.length) * 100;
+  coverageRows.push({ locale, present, total: enKeys.length, pct, missingKeys });
+
+  if (locale !== 'en' && pct < COVERAGE_THRESHOLD) {
+    belowThreshold.push({ locale, pct });
+  }
+
+  for (const key of enKeys) {
+    if (!flat.has(key)) continue;
+    const expected = placeholders(enFlat.get(key));
+    const actual = placeholders(flat.get(key));
+    if (!sameSet(expected, actual)) {
+      placeholderErrors.push({
+        locale,
+        key,
+        expected: [...expected].sort().join(', ') || '(none)',
+        actual: [...actual].sort().join(', ') || '(none)',
+      });
+    }
+  }
+}
+
+console.log('\nLocale coverage (percentage of en keys present):');
+for (const row of coverageRows) {
+  console.log(`  ${row.locale.padEnd(6)} ${row.pct.toFixed(1).padStart(6)}%  (${row.present}/${row.total})`);
+}
+
+for (const row of coverageRows) {
+  if (row.missingKeys.length) {
+    console.log(`\nMissing keys in ${row.locale} (${row.missingKeys.length}):`);
+    for (const key of row.missingKeys) console.log(`  ${key}`);
+  }
+}
+
+if (placeholderErrors.length) {
+  console.error(`\n${placeholderErrors.length} interpolation placeholder mismatch(es):`);
+  for (const e of placeholderErrors) {
+    console.error(`  [${e.locale}] ${e.key}: expected {${e.expected}}, found {${e.actual}}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Unused-key scan: keys in en/translation.json not referenced in src/
+// ---------------------------------------------------------------------------
+
+const referenced = new Set();
+function collectReferences(dir) {
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name);
+    if (fs.statSync(file).isDirectory()) {
+      if (name !== '__tests__' && name !== '__mocks__') collectReferences(file);
+    } else if (/\.jsx?$/.test(name) && !/\.test\.jsx?$/.test(name)) {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const m of src.matchAll(/(?<![\w$])t\(\s*(['"`])([\w.-]+)\1/g)) {
+        referenced.add(m[2]);
+      }
+    }
+  }
+}
+collectReferences(path.join(root, 'src'));
+
+const PLURAL_SUFFIXES = ['_zero', '_one', '_two', '_few', '_many', '_other'];
+const isReferenced = (key) => {
+  if (referenced.has(key)) return true;
+  for (const suffix of PLURAL_SUFFIXES) {
+    if (key.endsWith(suffix) && referenced.has(key.slice(0, -suffix.length))) return true;
+  }
+  return false;
+};
+
+const unusedKeys = enKeys.filter((k) => !isReferenced(k));
+if (unusedKeys.length) {
+  console.warn(`\n${unusedKeys.length} unused key(s) in en/translation.json (not referenced in src/):`);
+  for (const key of unusedKeys) console.warn(`  ${key}`);
+}
+
+let failed = false;
+if (placeholderErrors.length) failed = true;
+if (belowThreshold.length) {
+  console.error(`\nLocale(s) below the ${COVERAGE_THRESHOLD}% coverage threshold:`);
+  for (const row of belowThreshold) {
+    console.error(`  ${row.locale}: ${row.pct.toFixed(1)}%`);
+  }
+  failed = true;
+}
+
+if (failed) process.exit(1);
+
+console.log(
+  `\nValidated ${localeFiles.length} locale file(s); all translation keys exist in en/translation.json, ` +
+    `placeholders match, and every locale meets the ${COVERAGE_THRESHOLD}% coverage threshold.`
+);

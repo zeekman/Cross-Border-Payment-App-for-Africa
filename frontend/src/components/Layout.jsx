@@ -53,7 +53,7 @@ function NavItem({ to, icon: Icon, labelKey, user }) {
       to={to}
       aria-current={isActive ? 'page' : undefined}
       className={({ isActive: innerActive }) =>
-        `flex flex-col items-center gap-0.5 min-w-[44px] min-h-[44px] justify-center px-2 py-1 rounded-lg transition-colors text-xs ${
+        `flex flex-col items-center gap-0.5 min-w-[44px] min-h-[44px] justify-center px-2 py-1.5 rounded-lg transition-colors text-xs leading-relaxed ${
           innerActive
             ? 'text-primary-500 font-semibold'
             : 'text-gray-500 hover:text-gray-300'
@@ -72,7 +72,7 @@ function NavItem({ to, icon: Icon, labelKey, user }) {
           ) : (
             <Icon size={20} strokeWidth={innerActive ? 2.5 : 1.75} />
           )}
-          <span>{t(labelKey)}</span>
+          <span className="leading-relaxed whitespace-nowrap">{t(labelKey)}</span>
         </>
       )}
     </NavLink>
@@ -148,7 +148,7 @@ export default function Layout() {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <button onClick={toggleTheme} className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors" title={t('layout.toggleTheme')} aria-label={t('layout.toggleTheme')}>
+          <button onClick={toggleTheme} className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center leading-relaxed" title={t('layout.toggleTheme')} aria-label={t('layout.toggleTheme')}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
           {dataSaver && (
@@ -161,21 +161,21 @@ export default function Layout() {
             <button
               onClick={subscribed ? unsubscribe : subscribe}
               disabled={loading}
-              className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors disabled:opacity-50"
+              className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors disabled:opacity-50 min-w-[44px] min-h-[44px] flex items-center justify-center leading-relaxed"
               title={subscribed ? t('layout.disableNotifications') : t('layout.enableNotifications')}
               aria-label={subscribed ? t('layout.disableNotifications') : t('layout.enableNotifications')}
             >
               {subscribed ? <Bell size={18} className="text-primary-500" /> : <BellOff size={18} />}
             </button>
           )}
-          <button onClick={handleLogout} disabled={loggingOut} className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors" title={t('layout.logout')} aria-label={t('layout.logout')}>
+          <button onClick={handleLogout} disabled={loggingOut} className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center leading-relaxed" title={t('layout.logout')} aria-label={t('layout.logout')}>
             <LogOut size={18} />
           </button>
         </div>
       </header>
 
       {/* Page content */}
-      <main className="flex-1 overflow-y-auto pb-20">
+      <main className="flex-1 overflow-y-auto pb-24">
         <div key={location.pathname} className="page-transition">
           <Outlet />
         </div>
@@ -196,7 +196,7 @@ export default function Layout() {
       )}
 
       {/* Bottom nav (mobile-first) */}
-      <nav className="fixed bottom-0 left-0 right-0 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 flex justify-around py-2 z-50 transition-colors duration-200">
+      <nav className="fixed bottom-0 left-0 right-0 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 flex items-start justify-around py-2 z-50 transition-colors duration-200">
         {navItems.map((item) => (
           <NavItem key={item.to} {...item} user={user} />
         ))}
@@ -206,12 +206,12 @@ export default function Layout() {
           aria-expanded={moreOpen}
           aria-haspopup="menu"
           aria-current={moreActive ? 'page' : undefined}
-          className={`flex flex-col items-center gap-0.5 min-w-[44px] min-h-[44px] justify-center px-2 py-1 rounded-lg transition-colors text-xs ${
+          className={`flex flex-col items-center gap-0.5 min-w-[44px] min-h-[44px] justify-center px-2 py-1.5 rounded-lg transition-colors text-xs leading-relaxed ${
             moreActive || moreOpen ? 'text-primary-500 font-semibold' : 'text-gray-500 hover:text-gray-300'
           }`}
         >
           <MoreHorizontal size={20} strokeWidth={moreActive ? 2.5 : 1.75} />
-          <span>More</span>
+          <span className="leading-relaxed whitespace-nowrap">{t('nav.more')}</span>
         </button>
       </nav>
     </div>

@@ -19,7 +19,7 @@ module.exports = {
         }
       },
       fontFamily: {
-        sans: ['Inter', 'sans-serif']
+        sans: ['Inter', 'Noto Sans Ethiopic', 'sans-serif']
       },
       // Custom focus styles for accessibility
       focusStyles: {

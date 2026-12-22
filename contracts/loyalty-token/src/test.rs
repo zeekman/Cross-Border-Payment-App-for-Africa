@@ -445,7 +445,6 @@ fn test_burn_from_expired_allowance_panics() {
 }
 
 #[test]
-#[ignore = "contract bug: approve() accepts an already-expired expiration_ledger (SEP-41 requires a panic)"]
 #[should_panic(expected = "expiration_ledger")]
 fn test_approve_past_expiry_panics() {
     let (env, client, admin) = setup();
@@ -453,6 +452,131 @@ fn test_approve_past_expiry_panics() {
     let spender = Address::generate(&env);
     client.mint(&admin, &owner, &100);
     client.approve(&owner, &spender, &50, &(BASE_LEDGER - 1));
+}
+
+#[test]
+fn test_approve_zero_amount_with_past_expiry_is_allowed() {
+    // SEP-41 only rejects a past expiration_ledger when amount > 0, so a
+    // zero-amount approval (revocation) must still succeed.
+    let (env, client, admin) = setup();
+    let owner = Address::generate(&env);
+    let spender = Address::generate(&env);
+    client.mint(&admin, &owner, &100);
+    client.approve(&owner, &spender, &0, &(BASE_LEDGER - 1));
+    assert_eq!(client.allowance(&owner, &spender), 0);
+}
+
+// ── SEP-41 event shapes ───────────────────────────────────────────────────────
+
+fn has_event(
+    env: &Env,
+    contract_id: &Address,
+    name: &str,
+    topics: &[soroban_sdk::Val],
+    data: soroban_sdk::Val,
+) -> bool {
+    let expected_topic0: soroban_sdk::Val = soroban_sdk::Symbol::new(env, name).into_val(env);
+    env.events().all().iter().any(|(emitter, ev_topics, ev_data)| {
+        emitter == *contract_id
+            && ev_topics.len() == topics.len() as u32 + 1
+            && ev_topics.get(0) == Some(expected_topic0.clone())
+            && topics
+                .iter()
+                .enumerate()
+                .all(|(i, t)| ev_topics.get(i as u32 + 1) == Some(t.clone()))
+            && ev_data == data
+    })
+}
+
+#[test]
+fn test_approve_emits_sep41_event() {
+    let (env, client, admin) = setup();
+    let contract_id = client.address.clone();
+    let owner = Address::generate(&env);
+    let spender = Address::generate(&env);
+    client.mint(&admin, &owner, &100);
+    client.approve(&owner, &spender, &50, &FAR_FUTURE);
+
+    let topics = [
+        owner.clone().into_val(&env),
+        spender.clone().into_val(&env),
+    ];
+    let data: soroban_sdk::Val = (50i128, FAR_FUTURE).into_val(&env);
+    assert!(has_event(&env, &contract_id, "approve", &topics, data));
+}
+
+#[test]
+fn test_transfer_emits_sep41_event() {
+    let (env, client, admin) = setup();
+    let contract_id = client.address.clone();
+    let from = Address::generate(&env);
+    let to = Address::generate(&env);
+    client.mint(&admin, &from, &100);
+    client.transfer(&from, &to, &30);
+
+    let topics = [from.clone().into_val(&env), to.clone().into_val(&env)];
+    let data: soroban_sdk::Val = 30i128.into_val(&env);
+    assert!(has_event(&env, &contract_id, "transfer", &topics, data));
+}
+
+#[test]
+fn test_transfer_from_emits_transfer_and_approve_events() {
+    let (env, client, admin) = setup();
+    let contract_id = client.address.clone();
+    let owner = Address::generate(&env);
+    let spender = Address::generate(&env);
+    let receiver = Address::generate(&env);
+    client.mint(&admin, &owner, &100);
+    client.approve(&owner, &spender, &40, &FAR_FUTURE);
+    client.transfer_from(&spender, &owner, &receiver, &15);
+
+    let transfer_topics = [owner.clone().into_val(&env), receiver.clone().into_val(&env)];
+    let transfer_data: soroban_sdk::Val = 15i128.into_val(&env);
+    assert!(has_event(&env, &contract_id, "transfer", &transfer_topics, transfer_data));
+
+    // Remaining allowance is 25 and the approve event reflects the new value.
+    let approve_topics = [owner.clone().into_val(&env), spender.clone().into_val(&env)];
+    let approve_data: soroban_sdk::Val = (25i128, FAR_FUTURE).into_val(&env);
+    assert!(has_event(&env, &contract_id, "approve", &approve_topics, approve_data));
+    assert_eq!(client.allowance(&owner, &spender), 25);
+}
+
+#[test]
+fn test_mint_emits_sep41_event() {
+    let (env, client, admin) = setup();
+    let contract_id = client.address.clone();
+    let user = Address::generate(&env);
+    client.mint(&admin, &user, &75);
+
+    let topics = [user.clone().into_val(&env)];
+    let data: soroban_sdk::Val = 75i128.into_val(&env);
+    assert!(has_event(&env, &contract_id, "mint", &topics, data));
+}
+
+#[test]
+fn test_burn_emits_sep41_event() {
+    let (env, client, admin) = setup();
+    let contract_id = client.address.clone();
+    let user = Address::generate(&env);
+    client.mint(&admin, &user, &100);
+    client.burn(&user, &40);
+
+    let topics = [user.clone().into_val(&env)];
+    let data: soroban_sdk::Val = 40i128.into_val(&env);
+    assert!(has_event(&env, &contract_id, "burn", &topics, data));
+}
+
+#[test]
+fn test_redeem_emits_standard_burn_event() {
+    let (env, client, admin) = setup();
+    let contract_id = client.address.clone();
+    let user = Address::generate(&env);
+    client.mint(&admin, &user, &150);
+    client.redeem(&user, &1u32);
+
+    let topics = [user.clone().into_val(&env)];
+    let data: soroban_sdk::Val = 100i128.into_val(&env);
+    assert!(has_event(&env, &contract_id, "burn", &topics, data));
 }
 
 // ── redeem ────────────────────────────────────────────────────────────────────

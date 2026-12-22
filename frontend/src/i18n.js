@@ -26,6 +26,79 @@ const initialLanguage = savedLanguage || detectBrowserLanguage() || 'en';
 const RTL_LOCALES = ['ar'];
 
 /**
+ * Ethiopic (Ge'ez) script font loading (#1697).
+ *
+ * Noto Sans Ethiopic is self-hosted (no third-party CDN) and subset to the
+ * Ethiopic Unicode ranges. The stylesheet is only injected when the active
+ * language is Amharic so other users never download the font.
+ */
+const ETHIOPIC_FONT_LANGUAGE = 'am';
+const ETHIOPIC_FONT_STYLESHEET_ID = 'ethiopic-font-stylesheet';
+const ETHIOPIC_FONT_STYLESHEET_HREF = '/fonts/noto-sans-ethiopic.css';
+const ETHIOPIC_FONT_FILES = [
+  '/fonts/noto-sans-ethiopic-400.woff2',
+  '/fonts/noto-sans-ethiopic-700.woff2',
+];
+
+function loadEthiopicFont() {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById(ETHIOPIC_FONT_STYLESHEET_ID)) return;
+  const link = document.createElement('link');
+  link.id = ETHIOPIC_FONT_STYLESHEET_ID;
+  link.rel = 'stylesheet';
+  link.href = ETHIOPIC_FONT_STYLESHEET_HREF;
+  link.setAttribute('data-ethiopic-font', 'true');
+  document.head.appendChild(link);
+}
+
+function unloadEthiopicFont() {
+  if (typeof document === 'undefined') return;
+  const link = document.getElementById(ETHIOPIC_FONT_STYLESHEET_ID);
+  if (link && link.parentNode) {
+    link.parentNode.removeChild(link);
+  }
+}
+
+function notifyServiceWorkerAboutFont(language) {
+  if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+  const message = {
+    type: 'ETHIOPIC_FONT_PRECACHE',
+    language,
+    enabled: language === ETHIOPIC_FONT_LANGUAGE,
+    files: ETHIOPIC_FONT_FILES,
+    stylesheet: ETHIOPIC_FONT_STYLESHEET_HREF,
+  };
+  const send = () => {
+    navigator.serviceWorker.ready
+      .then((registration) => {
+        const target = registration.active || registration.waiting || registration.installing;
+        if (target) target.postMessage(message);
+      })
+      .catch(() => {
+        /* service worker unavailable — font still loads from the network */
+      });
+  };
+  if (navigator.serviceWorker.controller) {
+    send();
+  } else {
+    navigator.serviceWorker.addEventListener('controllerchange', send, { once: true });
+  }
+}
+
+function applyLanguageSideEffects(language) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = language;
+    document.documentElement.dir = RTL_LOCALES.includes(language) ? 'rtl' : 'ltr';
+  }
+  if (language === ETHIOPIC_FONT_LANGUAGE) {
+    loadEthiopicFont();
+  } else {
+    unloadEthiopicFont();
+  }
+  notifyServiceWorkerAboutFont(language);
+}
+
+/**
  * Translations for the disputes list/detail pages (#1694) and the loyalty
  * rewards page (#1695). Kept here so they are available in every supported
  * locale even when the JSON bundles have not been regenerated yet.
@@ -702,37 +775,4 @@ const featureTranslations = {
         download: 'Gbé wọlé',
         add: 'Fi ẹ̀rí kún',
         upload: 'Gbé ẹ̀rí wọlé',
-        uploading: 'Ń gbé wọlé… {{percent}}%',
-        uploadSuccess: 'A gbé ẹ̀rí wọlé ní àṣeyọrí.',
-        uploadError: 'Ìgbéwọlé ẹ̀rí kùnà. Jọ̀wọ́ gbìyànjú lẹ́ẹ̀kan sí i.',
-        fileTooLarge: 'Fáìlì tóbi jù. Ìwọ̀n tó pọ̀ jù ni {{size}}.',
-        tooManyFiles: 'A ti dé ààlà ẹ̀rí. O lè fi tó {{count}} nǹkan ránṣẹ́.',
-        deadlinePassed: 'Àkókò ìparí fún ẹ̀rí ti kọjá.',
-        limitReached: 'O ti dé ààlà ẹ̀rí fún àríyànjiyàn yìí.',
-        remaining: '{{count}} ìfiránṣẹ́ ẹ̀rí ló kù',
-        chooseFile: 'Yan fáìlì',
-      },
-      appeal: {
-        action: 'Ẹjọ́',
-        title: 'Fi ẹjọ́ àríyànjiyàn yìí',
-        description: 'O lè fi ẹjọ́ nígbà tí àkókò ẹjọ́ bá ṣí.',
-        confirm: 'Fi ẹjọ́ ránṣẹ́',
-        reason: 'Ìdí ẹjọ́',
-        reasonPlaceholder: 'Ṣàlàyé ìdí tí o fi ń fi ẹjọ́…',
-        success: 'A fi ẹjọ́ ránṣẹ́.',
-        error: 'Kò lè fi ẹjọ́ ránṣẹ́. Jọ̀wọ́ gbìyànjú lẹ́ẹ̀kan sí i.',
-        unavailable: 'Ẹjọ́ kò sí ní ìpele yìí.',
-        windowClosed: 'Àkókò ẹjọ́ ti pa.',
-      },
-      claim: {
-        action: 'Béèrè',
-        title: 'Béèrè owó',
-        description: 'Àkókò ìbéèrè ti kọjá. O lè béèrè owó tó kù báyìí.',
-        confirm: 'Béèrè owó',
-        success: 'A béèrè owó ní àṣeyọrí.',
-        error: 'Kò lè béèrè owó. Jọ̀wọ́ gbìyànjú lẹ́ẹ̀kan sí i.',
-      },
-      outcome: {
-        title: 'Àbájáde',
-        resolvedInFavourOf: 'A parí fún {{party}}',
-        fundsMoved: 'A gbé ow
+        uploading

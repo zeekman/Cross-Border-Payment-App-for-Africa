@@ -40,8 +40,20 @@
 //! Every state-changing function emits the SEP-41-shaped events
 //! (`transfer`, `mint`, `burn`, `approve`) via `env.events().publish(...)` so
 //! wallets, explorers and indexers can reconstruct balances from chain data.
-//! `redeem` additionally emits a `redeem` event recording the burned amount
-//! and the awarded discount.
+//! `redeem` emits a standard `burn` event (so indexers observe the supply
+//! change) plus a `redeem` event recording the burned amount and the awarded
+//! discount.
+//!
+//! ## Non-standard extensions
+//! * [`increase_allowance`] / [`decrease_allowance`] — thin wrappers around
+//!   [`approve`] that emit the standard `approve` event.
+//! * [`snapshot_balance`] / [`create_snapshot`] / [`delete_snapshot`] — balance
+//!   checkpoints; they never alter balances, allowances or supply.
+//! * [`batch_mint`] — emits one standard `mint` event per recipient.
+//! * `clawback` is not implemented; the admin burns via [`burn_from`] instead.
+//!
+//! `decimals`, `name` and `symbol` are read-only and perform no storage writes.
+=======
 
 use soroban_sdk::{
     contract, contractclient, contractimpl, contracttype, symbol_short, Address, Env, IntoVal,
@@ -71,6 +83,8 @@ mod test;
 #[cfg(test)]
 mod test_budget;
 mod test_allowance;
+#[cfg(test)]
+mod test_sep41;
 
 // ── Storage keys ──────────────────────────────────────────────────────────────
 
@@ -368,19 +382,19 @@ impl LoyaltyTokenContract {
 
     // ── SEP-41: token metadata ────────────────────────────────────────────────
 
+    /// SEP-41 metadata: read-only, no storage writes.
     pub fn name(env: Env) -> String {
-        Self::bump_instance(&env);
         String::from_str(&env, "AfriPay Loyalty Points")
     }
 
+    /// SEP-41 metadata: read-only, no storage writes.
     pub fn symbol(env: Env) -> String {
-        Self::bump_instance(&env);
         String::from_str(&env, "ALP")
     }
 
-    /// Loyalty points have no sub-unit — decimals = 0.
-    pub fn decimals(env: Env) -> u32 {
-        Self::bump_instance(&env);
+    /// SEP-41 metadata: loyalty points have no sub-unit — decimals = 0.
+    /// Read-only, no storage writes.
+    pub fn decimals(_env: Env) -> u32 {
         0
     }
 
@@ -417,15 +431,10 @@ impl LoyaltyTokenContract {
     /// Snapshots no longer iterate over all holders. Instead, the ledger sequence
     /// is recorded and per-account balances are reconstructed lazily from the
     /// checkpoint history written on every balance change (see [`snapshot_balance`]).
+    /// Non-standard extension: does not alter balances, allowances or supply.
     pub fn create_snapshot(env: Env, admin: Address) -> u32 {
         Self::bump_instance(&env);
-        admin.require_auth();
-
-        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
-        let stored_admin: Address = governance::get_admin(&env);
-        if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
-        }
+        Self::require_admin(&env, &admin);
 
         let active_count: u32 = env
             .storage()
@@ -461,15 +470,10 @@ impl LoyaltyTokenContract {
     }
 
     /// Delete a snapshot, freeing a slot under the active-snapshot limit. Admin only.
+    /// Non-standard extension: does not alter balances, allowances or supply.
     pub fn delete_snapshot(env: Env, admin: Address, snapshot_id: u32) {
         Self::bump_instance(&env);
-        admin.require_auth();
-
-        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
-        let stored_admin: Address = governance::get_admin(&env);
-        if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
-        }
+        Self::require_admin(&env, &admin);
 
         let key = DataKey::SnapshotLedger(snapshot_id);
         if !env.storage().persistent().has(&key) {
@@ -498,6 +502,8 @@ impl LoyaltyTokenContract {
     /// value of the first checkpoint with id >= `snapshot_id` (binary search).
     /// When none exists the balance hasn't changed since and the current balance
     /// is returned.
+    ///
+    /// Non-standard extension: read-only, never alters standard token state.
     pub fn snapshot_balance(env: Env, snapshot_id: u32, account: Address) -> i128 {
         Self::bump_instance(&env);
         let ledger_key = DataKey::SnapshotLedger(snapshot_id);
@@ -541,6 +547,9 @@ impl LoyaltyTokenContract {
 
     /// Live allowance (amount + original expiration). Expired entries read as
     /// amount 0 so callers can't spend them.
+    ///
+    /// SEP-41: the allowance is valid while `ledger.sequence() <= expiration_ledger`
+    /// and reads as 0 once the expiration ledger has passed.
     fn read_allowance(env: &Env, from: &Address, spender: &Address) -> AllowanceValue {
         let key = DataKey::Allowance(from.clone(), spender.clone());
         Self::bump_persistent(env, &key);
@@ -560,6 +569,9 @@ impl LoyaltyTokenContract {
 
     /// Deduct `amount` from `spender`'s allowance, keeping the expiration
     /// ledger the owner originally granted.
+    ///
+    /// Expired allowances read as 0 via [`read_allowance`](Self::read_allowance),
+    /// so any positive `amount` panics with `insufficient allowance`.
     fn spend_allowance(env: &Env, from: &Address, spender: &Address, amount: i128) {
         let current = Self::read_allowance(env, from, spender);
         if current.amount < amount {
@@ -608,9 +620,11 @@ impl LoyaltyTokenContract {
         );
     }
 
-    /// Increase the allowance for `spender` by `amount`.
+    /// Non-standard helper: increase the allowance for `spender` by `amount`.
     ///
-    /// Emits the SEP-41 `approve` event with the resulting allowance.
+    /// Thin wrapper over [`approve`](Self::approve): the resulting allowance is
+    /// written and announced with the standard SEP-41 `approve` event, so
+    /// standard semantics are unchanged.
     pub fn increase_allowance(
         env: Env,
         from: Address,
@@ -619,31 +633,21 @@ impl LoyaltyTokenContract {
         expiration_ledger: u32,
     ) {
         Self::bump_instance(&env);
-        from.require_auth();
         if amount < 0 {
             panic!("amount must be non-negative");
         }
-        let key = DataKey::Allowance(from.clone(), spender.clone());
         let current = Self::allowance(env.clone(), from.clone(), spender.clone());
-        let new_amount = current + amount;
-        Self::check_expiration(&env, new_amount, expiration_ledger);
-        env.storage().persistent().set(
-            &key,
-            &AllowanceValue {
-                amount: new_amount,
-                expires_at: expiration_ledger as u64,
-            },
-        );
-        Self::bump_persistent(&env, &key);
-        env.events().publish(
-            (symbol_short!("approve"), from, spender),
-            (new_amount, expiration_ledger),
-        );
+        let new_amount = current
+            .checked_add(amount)
+            .expect("allowance overflow");
+        Self::approve(env, from, spender, new_amount, expiration_ledger);
     }
 
-    /// Decrease the allowance for `spender` by `amount`.
+    /// Non-standard helper: decrease the allowance for `spender` by `amount`.
     ///
-    /// Emits the SEP-41 `approve` event with the resulting allowance.
+    /// Thin wrapper over [`approve`](Self::approve): the resulting allowance is
+    /// written and announced with the standard SEP-41 `approve` event, so
+    /// standard semantics are unchanged.
     pub fn decrease_allowance(
         env: Env,
         from: Address,
@@ -652,26 +656,12 @@ impl LoyaltyTokenContract {
         expiration_ledger: u32,
     ) {
         Self::bump_instance(&env);
-        from.require_auth();
         if amount < 0 {
             panic!("amount must be non-negative");
         }
-        let key = DataKey::Allowance(from.clone(), spender.clone());
         let current = Self::allowance(env.clone(), from.clone(), spender.clone());
         let new_amount = if amount > current { 0 } else { current - amount };
-        Self::check_expiration(&env, new_amount, expiration_ledger);
-        env.storage().persistent().set(
-            &key,
-            &AllowanceValue {
-                amount: new_amount,
-                expires_at: expiration_ledger as u64,
-            },
-        );
-        Self::bump_persistent(&env, &key);
-        env.events().publish(
-            (symbol_short!("approve"), from, spender),
-            (new_amount, expiration_ledger),
-        );
+        Self::approve(env, from, spender, new_amount, expiration_ledger);
     }
 
     // ── SEP-41: transfers ─────────────────────────────────────────────────────
@@ -724,12 +714,7 @@ impl LoyaltyTokenContract {
     pub fn mint(env: Env, admin: Address, to: Address, amount: i128) {
         Self::bump_instance(&env);
         governance::require_not_paused(&env);
-        admin.require_auth();
-        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
-        let stored_admin: Address = governance::get_admin(&env);
-        if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
-        }
+        Self::require_admin(&env, &admin);
         if amount <= 0 {
             panic!("amount must be positive");
         }
@@ -877,6 +862,11 @@ impl LoyaltyTokenContract {
             .persistent()
             .set(&DataKey::TotalSupply, &(total - tier.threshold));
         Self::bump_persistent(&env, &DataKey::TotalSupply);
+        // Standard SEP-41 `burn` event so indexers observe the supply change.
+        env.events().publish(
+            (symbol_short!("burn"), user.clone()),
+            tier.threshold,
+        );
         env.events().publish(
             (symbol_short!("redeem"), user),
             (tier_index, tier.threshold, tier.discount_bps),
@@ -888,11 +878,7 @@ impl LoyaltyTokenContract {
     /// Require `admin` to authorise and match the stored admin.
     fn require_admin(env: &Env, admin: &Address) {
         admin.require_auth();
-        let stored_admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .expect("not initialized");
+        let stored_admin: Address = governance::get_admin(env);
         if *admin != stored_admin {
             panic!("unauthorized: caller is not admin");
         }
