@@ -105,7 +105,7 @@ pub(crate) fn paused(env: &Env) -> bool {
 
 pub(crate) fn require_not_paused(env: &Env) {
     if paused(env) {
-        panic!("Contract is paused");
+        soroban_sdk::panic_with_error!(env, afripay_governance::GovernanceError::ContractPaused);
     }
 }
 

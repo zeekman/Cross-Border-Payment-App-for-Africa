@@ -53,7 +53,12 @@ const paymentSendValidators = require('./validators/paymentSendValidators');
 
 const logger = require('./utils/logger');
 const { resolveTrustProxy } = require('./utils/trustProxy');
-const { runHealthChecks, runDeepHealthChecks } = require('./services/health');
+const {
+  runHealthChecks,
+  runDeepHealthChecks,
+  runLivenessCheck,
+  runReadinessChecks,
+} = require('./services/health');
 
 const app = express();
 // req.ip drives rate limiting, the admin IP allow-list and geo-restriction,
@@ -133,6 +138,51 @@ apiRouter.use(['/wallet', '/payments'], (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
+// ---------------------------------------------------------------------------
+// Geo-restriction (OFAC / sanctions) decision table — issue #1681
+// ---------------------------------------------------------------------------
+// Every router mount below is listed with an explicit decision. `geoRestriction`
+// resolves the real client IP via `utils/trustProxy.js` (driven by TRUST_PROXY)
+// and denies requests from sanctioned jurisdictions. A misconfigured TRUST_PROXY
+// lets a client spoof X-Forwarded-For and bypass gating, so the decision for
+// each mount is recorded here rather than left implicit.
+//
+// | Mount                        | Geo-gated | Rationale                                                        |
+// |------------------------------|-----------|------------------------------------------------------------------|
+// | /api/auth                    | no        | Login/registration only; no value moves. Geo check happens on     |
+// |                              |           | the first value-moving call.                                     |
+// | /api/wallet/contacts (alias)| yes       | Deprecated alias of /api/contacts; must match canonical gating.   |
+// | /api/wallet                  | yes       | Balances, transfers, withdrawals — moves value.                   |
+// | /api/payments                | yes       | Payment submission — moves value.                                 |
+// | /api/payment-requests        | yes       | Creates/fulfils payment requests — moves value.                   |
+// | /api/scheduled-payments      | yes       | Schedules value transfers.                                        |
+// | /api/savings                 | yes       | Deposits/withdrawals — moves value.                               |
+// | /api/anchor                  | yes       | Anchor deposits/withdrawals — moves value.                        |
+// | /api/analytics               | no        | Read-only aggregates; no value moves.                             |
+// | /api/dex                     | yes       | DEX swaps/trades — moves value.                                   |
+// | /api/support                 | no        | Support tickets; no value moves.                                  |
+// | /api/escrow                  | yes       | Agent escrow — holds/moves value.                                 |
+// | /api/referrals               | no        | Referral codes/attribution; no value moves.                       |
+// | /api/loyalty                 | yes       | `redeem` moves value (points → credit); whole router gated.       |
+// | /api/disputes                | yes       | Filing fees move value; whole router gated.                       |
+// | /api/kyc                     | no        | Identity verification; no value moves.                            |
+// | /api/admin                   | no        | Protected by ipAllowlist (operator-only); not geo-gated.          |
+// | /api/prices                  | no        | Public price feed; no value moves.                                |
+// | /api/channels                | yes       | Channel funding/withdrawals — moves value.                        |
+// | /api/contracts               | no        | Contract metadata reads; no value moves.                          |
+// | /api/ledger                  | no        | Ledger reads; no value moves.                                     |
+// | /api/contacts                | yes       | Canonical contacts mount; matches /api/wallet/contacts alias.     |
+// | /api/webhooks                | no        | Inbound provider callbacks; authenticated by signature.           |
+// | /api/tools                   | no        | Utility/read-only helpers; no value moves.                        |
+// | /api/assets                  | no        | Asset metadata reads; no value moves.                             |
+// | /api/notifications           | no        | Notification delivery; no value moves.                            |
+// | /.well-known/stellar         | no        | Public stellar.toml discovery; no value moves.                    |
+// | /api/sep10                   | no        | SEP-10 auth challenge; no value moves.                            |
+// | /api/sep31                   | yes       | SEP-31 cross-border payments — moves value.                       |
+// | /api/dev                     | no        | Non-production only (NODE_ENV !== 'production').                  |
+// | /                            | no        | stellar.toml root; no value moves.                                |
+// ---------------------------------------------------------------------------
+
 // Deprecated alias for /api/contacts (BE-188) — same router and middleware stack.
 // It lives under /wallet, so it gets the same geo-restriction (BE-192).
 const CONTACTS_SUNSET = 'Wed, 31 Mar 2027 00:00:00 GMT';
@@ -169,6 +219,36 @@ apiRouter.use('/webhooks', webhookRoutes);
 apiRouter.use('/tools', toolsRoutes);
 apiRouter.use('/assets', assetsRoutes);
 apiRouter.use('/notifications', notificationRoutes);
+app.use('/api/wallet', geoRestriction, walletRoutes);
+app.use('/api/payments', geoRestriction, paymentRoutes);
+app.use('/api/payment-requests', geoRestriction, paymentRequestRoutes);
+app.use('/api/scheduled-payments', geoRestriction, scheduledPaymentRoutes);
+app.use('/api/savings', geoRestriction, savingsRoutes);
+app.use('/api/anchor', geoRestriction, anchorRoutes);
+app.use('/api/analytics', analyticsRoutes);
+app.use('/api/dex', geoRestriction, dexRoutes);
+app.use('/api/support', supportRoutes);
+app.use('/api/escrow', geoRestriction, agentEscrowRoutes);
+app.use('/api/referrals', referralRoutes);
+// #1681: loyalty `redeem` moves value, so the whole router is geo-gated.
+app.use('/api/loyalty', geoRestriction, loyaltyRoutes);
+// #1681: dispute filing fees move value, so the whole router is geo-gated.
+app.use('/api/disputes', geoRestriction, disputeRoutes);
+app.use('/api/kyc', kycRoutes);
+app.use('/api/admin', ipAllowlist, adminRoutes);
+app.use('/api/prices', pricesRoutes);
+app.use('/api/channels', geoRestriction, channelsRoutes);
+app.use('/api/contracts', contractsRoutes);
+app.use('/api/ledger', ledgerRoutes);
+// #1681: canonical mount is geo-gated to match the /api/wallet/contacts alias.
+app.use('/api/contacts', geoRestriction, contactsRoutes);
+app.use('/api/webhooks', webhookRoutes);
+app.use('/api/tools', toolsRoutes);
+app.use('/api/assets', assetsRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/.well-known/stellar', sep10Routes);
+app.use('/api/sep10', sep10Routes);
+app.use('/api/sep31', geoRestriction, sep31Routes);
 // BE-031: /api/dev is reserved exclusively for the env-gated developer router
 // below. A "legacy alias" that also mounted toolsRoutes at /api/dev used to
 // live here (removed) — its naming collision with this router was flagged as
@@ -300,6 +380,50 @@ app.get('/health', async (req, res) => {
     });
   } catch {
     res.status(503).json({ status: 'degraded' });
+  }
+});
+
+/**
+ * @openapi
+ * /health/live:
+ *   get:
+ *     summary: Liveness probe
+ *     description: >
+ *       Process/event-loop only. Never calls the database, Redis, Horizon or
+ *       any other external service, so it stays 200 during dependency outages.
+ *       Excluded from auth and rate limiting.
+ *     tags: [Health]
+ *     responses:
+ *       200:
+ *         description: Process is alive
+ */
+app.get('/health/live', (req, res) => {
+  res.status(200).json(runLivenessCheck());
+});
+
+/**
+ * @openapi
+ * /health/ready:
+ *   get:
+ *     summary: Readiness probe
+ *     description: >
+ *       Checks the database, migrations, Redis and Horizon/RPC. Returns
+ *       status ok/degraded/down. 503 when the database is down, 200 with
+ *       degraded when only Redis (or Horizon) is down. Excluded from auth and
+ *       rate limiting.
+ *     tags: [Health]
+ *     responses:
+ *       200:
+ *         description: Ready (ok or degraded)
+ *       503:
+ *         description: Database is down
+ */
+app.get('/health/ready', async (req, res) => {
+  try {
+    const health = await runReadinessChecks();
+    res.status(health.status === 'down' ? 503 : 200).json(health);
+  } catch {
+    res.status(503).json({ status: 'down' });
   }
 });
 

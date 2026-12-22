@@ -1,4 +1,159 @@
+const crypto = require('crypto');
 const db = require('../db');
+
+// #1658: tamper-evident audit log hash chain.
+// Every row stores prev_hash (the entry_hash of the previous row in the chain)
+// and entry_hash = SHA-256 over the canonical serialisation of the row's
+// immutable fields plus prev_hash. The chain is written under a transaction
+// scoped advisory lock so concurrent inserts cannot fork it.
+const AUDIT_CHAIN_LOCK_KEY = 'audit_logs_hash_chain';
+
+function canonicalJson(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(canonicalJson);
+  const out = {};
+  for (const key of Object.keys(value).sort()) out[key] = canonicalJson(value[key]);
+  return out;
+}
+
+function computeEntryHash(row) {
+  const payload = JSON.stringify({
+    prev_hash: row.prev_hash || null,
+    user_id: row.user_id != null ? String(row.user_id) : null,
+    actor_role: row.actor_role || null,
+    action: row.action || null,
+    resource_type: row.resource_type || null,
+    resource_id: row.resource_id != null ? String(row.resource_id) : null,
+    old_value: canonicalJson(row.old_value),
+    new_value: canonicalJson(row.new_value),
+    ip_address: row.ip_address || null,
+    user_agent: row.user_agent || null,
+    metadata: canonicalJson(row.metadata),
+    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+  });
+  return crypto.createHash('sha256').update(payload).digest('hex');
+}
+
+/**
+ * Inserts an audit row as the next link in the hash chain.
+ * Runs inside a transaction holding an advisory lock so parallel writers
+ * serialise and the chain never forks.
+ */
+async function insertChainedAuditRow(fields) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [
+      AUDIT_CHAIN_LOCK_KEY,
+    ]);
+
+    const prevResult = await client.query(
+      'SELECT entry_hash FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 1'
+    );
+    const prevHash = prevResult.rows[0]?.entry_hash || null;
+
+    const createdResult = await client.query('SELECT NOW() AS now');
+    const createdAt = createdResult.rows[0].now;
+
+    const row = {
+      user_id: fields.user_id ?? null,
+      actor_role: fields.actor_role ?? null,
+      action: fields.action,
+      resource_type: fields.resource_type ?? null,
+      resource_id: fields.resource_id ?? null,
+      old_value: fields.old_value ?? null,
+      new_value: fields.new_value ?? null,
+      ip_address: fields.ip_address ?? null,
+      user_agent: fields.user_agent ?? null,
+      metadata: fields.metadata ?? null,
+      created_at: createdAt,
+      prev_hash: prevHash,
+    };
+    row.entry_hash = computeEntryHash(row);
+
+    await client.query(
+      `INSERT INTO audit_logs
+         (user_id, actor_role, action, resource_type, resource_id,
+          old_value, new_value, ip_address, user_agent, metadata,
+          created_at, prev_hash, entry_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [
+        row.user_id,
+        row.actor_role,
+        row.action,
+        row.resource_type,
+        row.resource_id,
+        row.old_value != null ? JSON.stringify(row.old_value) : null,
+        row.new_value != null ? JSON.stringify(row.new_value) : null,
+        row.ip_address,
+        row.user_agent,
+        row.metadata != null ? JSON.stringify(row.metadata) : null,
+        row.created_at,
+        row.prev_hash,
+        row.entry_hash,
+      ]
+    );
+
+    await client.query('COMMIT');
+    return row;
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // ignore rollback failure
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Walks the chain in insertion order and reports the first broken link.
+ * A broken link is either a row whose recomputed entry_hash does not match
+ * the stored one (modified row) or a row whose prev_hash does not match the
+ * previous row's entry_hash (deleted/reordered row).
+ */
+async function verifyAuditChain() {
+  const { rows } = await db.query(
+    `SELECT id, user_id, actor_role, action, resource_type, resource_id,
+            old_value, new_value, ip_address, user_agent, metadata,
+            created_at, prev_hash, entry_hash
+     FROM audit_logs
+     ORDER BY created_at ASC, id ASC`
+  );
+
+  let expectedPrev = null;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const storedPrev = row.prev_hash || null;
+    if (storedPrev !== expectedPrev) {
+      return {
+        valid: false,
+        checked: i + 1,
+        broken_at: row.id,
+        reason: 'prev_hash_mismatch',
+        expected_prev_hash: expectedPrev,
+        actual_prev_hash: storedPrev,
+      };
+    }
+    const recomputed = computeEntryHash(row);
+    if (recomputed !== row.entry_hash) {
+      return {
+        valid: false,
+        checked: i + 1,
+        broken_at: row.id,
+        reason: 'entry_hash_mismatch',
+        expected_entry_hash: recomputed,
+        actual_entry_hash: row.entry_hash,
+      };
+    }
+    expectedPrev = row.entry_hash;
+  }
+
+  return { valid: true, checked: rows.length, broken_at: null, reason: null };
+}
 
 function anonymizeIp(ip) {
   if (!ip) return null;
@@ -12,11 +167,13 @@ function anonymizeIp(ip) {
 // Legacy helper — kept for backward compatibility with existing callers.
 async function log(userId, action, ipAddress, userAgent, metadata = null) {
   try {
-    await db.query(
-      `INSERT INTO audit_logs (user_id, action, ip_address, user_agent, metadata)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [userId, action, anonymizeIp(ipAddress), userAgent || null, metadata ? JSON.stringify(metadata) : null]
-    );
+    await insertChainedAuditRow({
+      user_id: userId,
+      action,
+      ip_address: anonymizeIp(ipAddress),
+      user_agent: userAgent || null,
+      metadata: metadata || null,
+    });
   } catch {
     // fail silently — audit logging must never break the main request flow
   }
@@ -36,23 +193,17 @@ async function auditLog(ctx, action, resource = {}) {
     const ip = anonymizeIp(ctx.ip || ctx.connection?.remoteAddress || null);
     const userAgent = ctx.headers?.['user-agent'] || null;
 
-    await db.query(
-      `INSERT INTO audit_logs
-         (user_id, actor_role, action, resource_type, resource_id,
-          old_value, new_value, ip_address, user_agent)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [
-        userId,
-        role,
-        action,
-        resource.type || null,
-        resource.id != null ? String(resource.id) : null,
-        resource.oldValue != null ? JSON.stringify(resource.oldValue) : null,
-        resource.newValue != null ? JSON.stringify(resource.newValue) : null,
-        ip,
-        userAgent,
-      ]
-    );
+    await insertChainedAuditRow({
+      user_id: userId,
+      actor_role: role,
+      action,
+      resource_type: resource.type || null,
+      resource_id: resource.id != null ? String(resource.id) : null,
+      old_value: resource.oldValue != null ? resource.oldValue : null,
+      new_value: resource.newValue != null ? resource.newValue : null,
+      ip_address: ip,
+      user_agent: userAgent,
+    });
   } catch {
     // fail silently
   }
