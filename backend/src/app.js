@@ -530,7 +530,11 @@ app.use((err, req, res, next) => {
       code: apiErr.code,
       diagnostic: apiErr.rawDiagnostic,
     });
-    return res.status(apiErr.status).json({ error: apiErr.message, code: apiErr.code });
+    return res.status(apiErr.status).json(errorHandler.errorBody({
+      code: apiErr.code,
+      message: apiErr.message,
+      requestId: req.requestId || req.id,
+    }));
   }
   return errorHandler(err, req, res, next);
 });
