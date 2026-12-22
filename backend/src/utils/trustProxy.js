@@ -37,4 +37,63 @@ function resolveTrustProxy(env = process.env, logger = console) {
   return setting;
 }
 
-module.exports = { resolveTrustProxy };
+/**
+ * Resolve the real client IP for a request given a trust-proxy setting.
+ *
+ * Mirrors Express's `req.ip` semantics but is usable in isolation (and in
+ * tests) without a full Express app. The returned object also records the
+ * source of the resolved IP so compliance reports can distinguish a direct
+ * socket address from a forwarded one.
+ *
+ * @param {object} req - Express-like request ({ socket, connection, headers, ip }).
+ * @param {number|boolean|string[]|false} trustProxy - Value from resolveTrustProxy.
+ * @returns {{ ip: string|null, source: 'socket'|'x-forwarded-for'|'req.ip' }}
+ */
+function resolveClientIp(req, trustProxy) {
+  const socketIp =
+    (req.socket && req.socket.remoteAddress) ||
+    (req.connection && req.connection.remoteAddress) ||
+    null;
+
+  const forwardedHeader = req.headers && req.headers['x-forwarded-for'];
+  const forwarded = forwardedHeader
+    ? String(forwardedHeader)
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+    : [];
+
+  // No proxy trusted: the socket address is authoritative.
+  if (trustProxy === false || trustProxy === 0 || trustProxy === undefined || trustProxy === null) {
+    return { ip: socketIp, source: 'socket' };
+  }
+
+  // Trust every hop: left-most X-Forwarded-For entry is the client.
+  if (trustProxy === true) {
+    if (forwarded.length) {
+      return { ip: forwarded[0], source: 'x-forwarded-for' };
+    }
+    return { ip: socketIp, source: 'socket' };
+  }
+
+  // Hop count: walk from the right, skipping the trusted proxies.
+  if (typeof trustProxy === 'number') {
+    if (forwarded.length) {
+      const index = Math.max(0, forwarded.length - trustProxy);
+      return { ip: forwarded[index], source: 'x-forwarded-for' };
+    }
+    return { ip: socketIp, source: 'socket' };
+  }
+
+  // List of trusted proxy IPs/CIDRs: fall back to Express's own resolution.
+  if (Array.isArray(trustProxy)) {
+    if (req.ip) {
+      return { ip: req.ip, source: 'req.ip' };
+    }
+    return { ip: socketIp, source: 'socket' };
+  }
+
+  return { ip: socketIp, source: 'socket' };
+}
+
+module.exports = { resolveTrustProxy, resolveClientIp };

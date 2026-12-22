@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ExternalLink, Flag, Send, UserPlus, Download, CheckCircle2, Circle, XCircle } from 'lucide-react';
 import api from '../utils/api';
 import { explorerTxUrl } from '../config/network';
@@ -66,10 +67,13 @@ function downloadReceipt(tx, counterparty) {
 export default function TransactionDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { t, i18n } = useTranslation();
   const { displayCurrency } = useCurrency() || {};
   const [tx, setTx] = useState(null);
   const [state, setState] = useState('loading');
   const [contactName, setContactName] = useState(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptError, setReceiptError] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,59 +105,8 @@ export default function TransactionDetail() {
       .catch(() => {});
   }, [counterparty]);
 
-  if (state === 'loading') {
-    return (
-      <div className="flex justify-center py-16" role="status" aria-label="Loading transaction">
-        <div className="w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
-
-  if (state !== 'ready') {
-    return (
-      <div className="px-4 py-16 max-w-lg mx-auto text-center space-y-4">
-        <h2 className="text-xl font-bold text-white">{state === 'notfound' ? 'Transaction not found' : 'Could not load transaction'}</h2>
-        <p className="text-sm text-gray-400">
-          {state === 'notfound'
-            ? "This transaction doesn't exist or you aren't a party to it."
-            : 'Please check your connection and try again.'}
-        </p>
-        <button onClick={() => navigate('/history')} className="text-primary-400 hover:underline text-sm">Back to history</button>
-import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { useTranslation } from 'react-i18next';
-import api from '../api/client';
-
-function TransactionDetail() {
-  const { id } = useParams();
-  const navigate = useNavigate();
-  const { t, i18n } = useTranslation();
-  const [tx, setTx] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [receiptBusy, setReceiptBusy] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    api
-      .get(`/payments/${id}`)
-      .then((res) => {
-        if (!cancelled) setTx(res.data);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err?.message || 'Failed to load transaction');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [id]);
-
   const fetchReceipt = async (format) => {
-    const res = await api.get(`/payments/${id}/receipt`, {
+    const res = await api.get(`/payments/${encodeURIComponent(id)}/receipt`, {
       params: { format },
       responseType: 'blob',
       headers: { 'Accept-Language': i18n.language },
@@ -174,11 +127,12 @@ function TransactionDetail() {
 
   const handleDownload = async () => {
     setReceiptBusy(true);
+    setReceiptError(null);
     try {
       const blob = await fetchReceipt('pdf');
       triggerDownload(blob, `receipt-${id}.pdf`);
     } catch (err) {
-      setError(err?.message || 'Failed to download receipt');
+      setReceiptError(err?.message || 'Failed to download receipt');
     } finally {
       setReceiptBusy(false);
     }
@@ -186,6 +140,7 @@ function TransactionDetail() {
 
   const handleShare = async () => {
     setReceiptBusy(true);
+    setReceiptError(null);
     try {
       const blob = await fetchReceipt('png');
       const file = new File([blob], `receipt-${id}.png`, { type: 'image/png' });
@@ -200,24 +155,31 @@ function TransactionDetail() {
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        setError(err?.message || 'Failed to share receipt');
+        setReceiptError(err?.message || 'Failed to share receipt');
       }
     } finally {
       setReceiptBusy(false);
     }
   };
 
-  if (loading) {
-    return <div className="transaction-detail">{t('common.loading')}</div>;
+  if (state === 'loading') {
+    return (
+      <div className="flex justify-center py-16" role="status" aria-label="Loading transaction">
+        <div className="w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
   }
 
-  if (error && !tx) {
+  if (state !== 'ready') {
     return (
-      <div className="transaction-detail">
-        <p className="error">{error}</p>
-        <button type="button" onClick={() => navigate(-1)}>
-          {t('common.back')}
-        </button>
+      <div className="px-4 py-16 max-w-lg mx-auto text-center space-y-4">
+        <h2 className="text-xl font-bold text-white">{state === 'notfound' ? 'Transaction not found' : 'Could not load transaction'}</h2>
+        <p className="text-sm text-gray-400">
+          {state === 'notfound'
+            ? "This transaction doesn't exist or you aren't a party to it."
+            : 'Please check your connection and try again.'}
+        </p>
+        <button onClick={() => navigate('/history')} className="text-primary-400 hover:underline text-sm">Back to history</button>
       </div>
     );
   }
@@ -251,6 +213,13 @@ function TransactionDetail() {
         {tx.memo && <Row label="Memo">{tx.memo}</Row>}
         <Row label="Created">{new Date(tx.created_at).toLocaleString()}</Row>
         {tx.ledger_close_time && <Row label="Confirmed">{new Date(tx.ledger_close_time).toLocaleString()}</Row>}
+        {fiat && (
+          <Row label="FX snapshot">
+            {fiat.rate != null ? `1 ${tx.asset} = ${fiat.rate} ${displayCurrency || ''}` : null}
+            {fiat.rate != null && fiat.formatted ? ' · ' : null}
+            {fiat.formatted ? `${fiat.formatted} at time of transaction` : null}
+          </Row>
+        )}
         {fees && Object.entries(fees).map(([k, v]) => (
           <Row key={k} label={`Fee: ${k.replace(/_/g, ' ')}`}>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</Row>
         ))}
@@ -263,9 +232,17 @@ function TransactionDetail() {
         )}
       </div>
 
+      {receiptError && <p className="text-sm text-red-400">{receiptError}</p>}
+
       <div className="grid grid-cols-2 gap-2">
         <button onClick={() => downloadReceipt(tx, counterparty)} className="flex items-center justify-center gap-2 bg-gray-800 rounded-xl py-2.5 text-sm text-white">
           <Download size={14} /> Download receipt
+        </button>
+        <button onClick={handleDownload} disabled={receiptBusy} className="flex items-center justify-center gap-2 bg-gray-800 rounded-xl py-2.5 text-sm text-white disabled:opacity-50">
+          <Download size={14} /> {t('transaction.downloadReceipt')}
+        </button>
+        <button onClick={handleShare} disabled={receiptBusy} className="flex items-center justify-center gap-2 bg-gray-800 rounded-xl py-2.5 text-sm text-white disabled:opacity-50">
+          <Download size={14} /> {t('transaction.shareReceipt')}
         </button>
         <button onClick={() => navigate(`/history?tx=${encodeURIComponent(tx.tx_hash || tx.id)}&report=1`)} className="flex items-center justify-center gap-2 bg-gray-800 rounded-xl py-2.5 text-sm text-white">
           <Flag size={14} /> Report a problem
@@ -284,37 +261,3 @@ function TransactionDetail() {
     </div>
   );
 }
-  return (
-    <div className="transaction-detail">
-      <button type="button" className="back-link" onClick={() => navigate(-1)}>
-        {t('common.back')}
-      </button>
-      <h1>{t('transaction.detailTitle')}</h1>
-      {tx && (
-        <dl className="transaction-detail__fields">
-          <dt>{t('transaction.amount')}</dt>
-          <dd>{tx.amount}</dd>
-          <dt>{t('transaction.asset')}</dt>
-          <dd>{tx.asset}</dd>
-          <dt>{t('transaction.recipient')}</dt>
-          <dd>{tx.recipient}</dd>
-          <dt>{t('transaction.status')}</dt>
-          <dd>{tx.status}</dd>
-          <dt>{t('transaction.date')}</dt>
-          <dd>{tx.createdAt}</dd>
-        </dl>
-      )}
-      <div className="transaction-detail__receipt-actions">
-        <button type="button" onClick={handleDownload} disabled={receiptBusy}>
-          {t('transaction.downloadReceipt')}
-        </button>
-        <button type="button" onClick={handleShare} disabled={receiptBusy}>
-          {t('transaction.shareReceipt')}
-        </button>
-      </div>
-      {error && <p className="error">{error}</p>}
-    </div>
-  );
-}
-
-export default TransactionDetail;
