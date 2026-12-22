@@ -560,7 +560,6 @@ async function send(req, res, next) {
       const netAmount = fee_breakdown.net_amount_usdc;
 
       // Broadcast to Stellar - send net amount to recipient
-      const { transactionHash, ledger, type, claimableBalanceId, feeCharged, successful, maxTime } = await sendPayment({
       const {
         transactionHash, ledger, type, claimableBalanceId, expiresAt, claimableAmount, feeCharged, successful, maxTime,
       } = await sendPayment({
@@ -579,36 +578,6 @@ async function send(req, res, next) {
       // Update fee breakdown with actual stellar fee
       const updated_fee_breakdown = withStellarFee(fee_breakdown, feeCharged);
 
-      // Save to DB
-      const txStatus = type === "claimable_balance"
-        ? "pending_claim"
-        : successful === false ? "failed" : "completed";
-      const confirmationExpiresAt = maxTime ? new Date(Number(maxTime) * 1000) : null;
-      const transactionParams = [
-        txId,
-        public_key,
-        recipient_address,
-        amount,
-        asset,
-        memo || null,
-        memo_type,
-        transactionHash,
-        txStatus,
-        claimableBalanceId || null,
-        req.requestId,
-        is_encrypted,
-        encrypted_memo,
-        ledger_close_time,
-        JSON.stringify(updated_fee_breakdown),
-        updated_fee_breakdown.platform_fee_amount,
-        txStatus === "completed" || txStatus === "failed" ? new Date() : null,
-        confirmationExpiresAt,
-      ];
-      if (type === "claimable_balance") {
-        await db.query(
-          `WITH inserted_transaction AS (
-             INSERT INTO transactions (id, sender_wallet, recipient_wallet, amount, asset, memo, memo_type, tx_hash, status, claimable_balance_id, request_id, is_encrypted, encrypted_memo, ledger_close_time, fee_breakdown, fee_amount, confirmed_at, confirmation_expires_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
       // Save to DB. A known Horizon result is final; otherwise the row stays
       // 'confirming' until transactionConfirmationJob reconciles it.
       let txStatus;
@@ -631,15 +600,9 @@ async function send(req, res, next) {
            SELECT $19, $20, $5, $21, $3, $22
            FROM inserted_transaction
            ON CONFLICT (balance_id) DO NOTHING`,
-          [...transactionParams, claimableBalanceId, req.user.userId, amount, confirmationExpiresAt],
+          [...transactionParams, claimableBalanceId, req.user.userId, claimableAmount, expiresAt],
         );
       } else {
-        await db.query(
-          `INSERT INTO transactions (id, sender_wallet, recipient_wallet, amount, asset, memo, memo_type, tx_hash, status, claimable_balance_id, request_id, is_encrypted, encrypted_memo, ledger_close_time, fee_breakdown, fee_amount, confirmed_at, confirmation_expires_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-          transactionParams,
-        );
-      }
         await db.query(insertTransactionSql, transactionParams);
       }
 
