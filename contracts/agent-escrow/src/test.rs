@@ -1519,6 +1519,43 @@ fn test_escrow_remains_readable_after_ttl_advance() {
     assert_eq!(client.get_escrow(&id).status, EscrowStatus::Completed);
     let _ = agent;
 }
+
+#[test]
+fn test_escrow_survives_past_original_ttl_after_bump() {
+    // #1611: a persistent escrow record touched within its TTL window must
+    // survive past the original TTL thanks to the extend_ttl bump on write.
+    let (env, client, admin, usdc_id) = setup();
+    let amount = 1_000_0000000i128;
+    let (_, _, agent, id) = make_escrow(&env, &client, &usdc_id, &admin, amount, 250);
+
+    // A fresh escrow is written with a TTL of at least the default minimum.
+    let created_seq = env.ledger().sequence();
+    let original_ttl = env.as_contract(&client.address, || {
+        env.storage().persistent().get_ttl(&crate::DataKey::Escrow(id))
+    });
+    assert!(
+        original_ttl > 0,
+        "escrow persistent entry must have a TTL after create_escrow"
+    );
+
+    // Touch the record within the TTL window so its TTL is extended.
+    assert_eq!(client.get_escrow(&id).amount, amount);
+
+    // Move the ledger sequence past the original TTL.
+    env.ledger()
+        .set_sequence_number(created_seq + original_ttl + 1);
+
+    // The record must still be readable without any manual restoration.
+    let escrow = client.get_escrow(&id);
+    assert_eq!(escrow.id, id);
+    assert_eq!(escrow.amount, amount);
+    assert_eq!(escrow.status, EscrowStatus::Pending);
+
+    // And the escrow can still be settled after the original TTL elapsed.
+    client.confirm_payout(&id);
+    assert_eq!(client.get_escrow(&id).status, EscrowStatus::Completed);
+    let _ = agent;
+}
 // ── Removed agents cannot claim; admin reassignment ──────────────────────────
 
 #[test]

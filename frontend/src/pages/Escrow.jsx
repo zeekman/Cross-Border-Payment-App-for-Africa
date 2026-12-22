@@ -10,6 +10,8 @@ import { useConfirm } from '../context/ConfirmContext';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import { apiErrorMessage } from '../utils/apiError';
+import useFormatters from '../hooks/useFormatters';
+import { parseAmountInput } from '../utils/currency';
 
 const CONTRACTS = ['escrow', 'agentEscrow'];
 const formatCountdown = (ms) => {
@@ -20,13 +22,6 @@ const formatCountdown = (ms) => {
   return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
 };
 
-const formatDate = (value) => {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString();
-};
-
 export default function Escrow() {
   const { states: contractStates, paused: contractPaused } = useContractStates(CONTRACTS);
   const createKeyRef = useRef(createIdempotencyKey());
@@ -34,6 +29,11 @@ export default function Escrow() {
   const confirm = useConfirm();
   const { t } = useTranslation();
   const { user } = useAuth();
+  const { formatAmount, formatDate, formatNumber } = useFormatters();
+  const formatAssetAmount = (value, asset) =>
+    ['XLM', 'USDC'].includes(String(asset || '').toUpperCase())
+      ? formatAmount(value, asset, { crypto: true })
+      : formatAmount(value, asset);
   const [activeTab, setActiveTab] = useState('create');
   const [escrows, setEscrows] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -197,7 +197,7 @@ export default function Escrow() {
   const handleConfirmEscrow = async (escrowId, escrow) => {
     const remaining = remainingBalance(escrow);
     if (!(await confirm(
-      t('confirm.release_escrow', 'Fully release the remaining {{amount}} {{asset}}? This action cannot be undone.', { amount: remaining, asset: escrow.asset }),
+      t('confirm.release_escrow', 'Fully release the remaining {{amount}} {{asset}}? This action cannot be undone.', { amount: formatAssetAmount(remaining, escrow.asset), asset: escrow.asset }),
       { title: t('confirm.release_escrow_title', 'Release escrow'), confirmLabel: t('confirm.release', 'Release') }
     ))) return;
 
@@ -246,7 +246,7 @@ export default function Escrow() {
     e.preventDefault();
     if (!partialEscrow) return;
 
-    const amount = parseFloat(partialAmount);
+    const amount = parseAmountInput(partialAmount);
     const remaining = remainingBalance(partialEscrow);
 
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -280,7 +280,7 @@ export default function Escrow() {
     }
   };
 
-  const previewAmount = parseFloat(partialAmount) || 0;
+  const previewAmount = parseAmountInput(partialAmount) || 0;
   const previewFee = (previewAmount * feeBps) / 10000;
   const previewNet = previewAmount - previewFee;
   const partialError =
@@ -487,7 +487,7 @@ export default function Escrow() {
                       <div className="flex justify-between items-start mb-2">
                         <div>
                           <p className="font-medium text-gray-900 dark:text-white">
-                            {escrow.amount} {escrow.asset}
+                            {formatAssetAmount(escrow.amount, escrow.asset)}
                           </p>
                           <p className="text-sm text-gray-600 dark:text-gray-400">
                             Status: {escrow.status}
@@ -645,15 +645,15 @@ export default function Escrow() {
                 <div className="bg-gray-50 dark:bg-gray-800 rounded p-3 text-sm space-y-1">
                   <div className="flex justify-between text-gray-700 dark:text-gray-300">
                     <span>Amount</span>
-                    <span>{previewAmount.toFixed(7)}</span>
+                    <span>{formatAssetAmount(previewAmount, partialEscrow.asset)}</span>
                   </div>
                   <div className="flex justify-between text-gray-700 dark:text-gray-300">
-                    <span>Fee ({(feeBps / 100).toFixed(2)}%)</span>
-                    <span>{previewFee.toFixed(7)}</span>
+                    <span>Fee ({formatNumber(feeBps / 100, { maximumFractionDigits: 2 })}%)</span>
+                    <span>{formatAssetAmount(previewFee, partialEscrow.asset)}</span>
                   </div>
                   <div className="flex justify-between font-medium text-gray-900 dark:text-white">
                     <span>Net</span>
-                    <span>{previewNet.toFixed(7)}</span>
+                    <span>{formatAssetAmount(previewNet, partialEscrow.asset)}</span>
                   </div>
                 </div>
 

@@ -3,10 +3,13 @@ use soroban_sdk::{
     token, Address, Bytes, Env,
 };
 
+use agent_escrow_contract::{AgentEscrowContract, AgentEscrowContractClient};
 use dispute_resolution_contract::{DisputeResolutionContract, DisputeResolutionContractClient};
 use escrow_contract::{EscrowContract, EscrowContractClient};
 use fee_distributor_contract::{FeeDistributorContract, FeeDistributorContractClient};
 use kyc_attestation_contract::{KycAttestationContract, KycAttestationContractClient};
+use loyalty_token_contract::{LoyaltyTokenContract, LoyaltyTokenContractClient};
+use multisig_approval_contract::{MultisigApprovalContract, MultisigApprovalContractClient};
 use recurring_payments_contract::{RecurringPaymentsContract, RecurringPaymentsContractClient};
 use savings_vault_contract::{SavingsVaultContract, SavingsVaultContractClient};
 
@@ -169,4 +172,173 @@ fn savings_deposit_withdraw_flow() {
     vault.withdraw(&user, &5_000);
     assert_eq!(vault.get_balance(&user), 0);
     assert_eq!(s.usdc.balance(&user), 5_000);
+}
+
+/// Snapshot the USDC balance of every party so tests can assert conservation of funds.
+fn balances(s: &System, parties: &[&Address]) -> Vec<i128> {
+    parties.iter().map(|p| s.usdc.balance(p)).collect()
+}
+
+#[test]
+fn agent_escrow_payout_fee_insurance_flow() {
+    let s = setup();
+    let agent_escrow = AgentEscrowContractClient::new(
+        &s.env,
+        &s.env.register_contract(None, AgentEscrowContract),
+    );
+    agent_escrow.initialize(&s.admin, &s.usdc.address, &s.fees.address);
+
+    let (sender, recipient, agent) = (
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+    );
+    s.usdc_admin.mint(&sender, &20_000);
+
+    let parties = [&sender, &recipient, &agent, &s.fees.address, &agent_escrow.address];
+    let before = balances(&s, &parties);
+
+    // Create the remittance escrow; funds are held by the agent-escrow contract.
+    let id = agent_escrow.create_escrow(&sender, &recipient, &agent, &10_000, &200);
+    assert_eq!(s.usdc.balance(&agent_escrow.address), 10_000);
+
+    // Agent confirms the payout; fee accumulates and an insurance contribution is taken.
+    agent_escrow.confirm_payout(&agent, &id);
+    assert!(agent_escrow.get_accumulated_fees() > 0);
+    assert!(agent_escrow.get_insurance_contribution() > 0);
+
+    // Insurance payout releases the insured portion to the recipient.
+    agent_escrow.insurance_payout(&s.admin, &id);
+    assert!(s.usdc.balance(&recipient) > 0);
+
+    // No funds are created or lost: the sum of all parties is unchanged.
+    let after = balances(&s, &parties);
+    assert_eq!(before.iter().sum::<i128>(), after.iter().sum::<i128>());
+    assert_eq!(s.usdc.balance(&agent_escrow.address), 0);
+}
+
+#[test]
+fn multisig_executes_fee_distributor_withdraw() {
+    let s = setup();
+    let multisig = MultisigApprovalContractClient::new(
+        &s.env,
+        &s.env.register_contract(None, MultisigApprovalContract),
+    );
+    let (signer_a, signer_b, signer_c) = (
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+    );
+    let signers = soroban_sdk::vec![&s.env, signer_a.clone(), signer_b.clone(), signer_c.clone()];
+    multisig.initialize(&s.admin, &signers, &2);
+
+    // The multisig becomes the admin of the fee distributor.
+    s.fees.propose_admin(&s.admin, &multisig.address);
+    s.fees.accept_admin(&multisig.address);
+
+    let payer = Address::generate(&s.env);
+    s.usdc_admin.mint(&payer, &1_000);
+    s.fees.deposit_fee(&payer, &100);
+
+    let parties = [&payer, &s.fees.address, &multisig.address];
+    let before = balances(&s, &parties);
+
+    // Two-of-three signers approve the withdrawal proposal.
+    let proposal = multisig.propose(&signer_a, &s.fees.address, &100);
+    multisig.approve(&signer_b, &proposal);
+    multisig.execute(&proposal);
+
+    let after = balances(&s, &parties);
+    assert_eq!(before.iter().sum::<i128>(), after.iter().sum::<i128>());
+    assert_eq!(s.usdc.balance(&s.fees.address), 0);
+    assert_eq!(s.usdc.balance(&multisig.address), 100);
+}
+
+#[test]
+fn loyalty_redeem_respects_kyc_gate() {
+    let s = setup();
+    let loyalty = LoyaltyTokenContractClient::new(
+        &s.env,
+        &s.env.register_contract(None, LoyaltyTokenContract),
+    );
+    loyalty.initialize(&s.admin);
+    loyalty.set_kyc_contract(&s.admin, &s.kyc.address);
+
+    let user = Address::generate(&s.env);
+    let parties = [&user, &loyalty.address];
+    let before = balances(&s, &parties);
+
+    // Without a valid attestation the redeem is rejected by the KYC gate.
+    loyalty.mint(&s.admin, &user, &500);
+    assert!(loyalty.try_redeem(&user, &100).is_err());
+
+    // Once attested, the redeem succeeds and the KYC check is consulted.
+    s.kyc.attest(&s.admin, &user, &Bytes::from_slice(&s.env, b"kyc-hash"));
+    assert!(s.kyc.is_valid_and_unexpired(&user));
+    loyalty.redeem(&user, &100);
+    assert_eq!(loyalty.balance(&user), 400);
+
+    let after = balances(&s, &parties);
+    assert_eq!(before.iter().sum::<i128>(), after.iter().sum::<i128>());
+}
+
+#[test]
+fn escrow_dispute_vote_finalize_close_flow() {
+    let s = setup();
+    let (sender, recipient, agent) = (
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+    );
+    s.usdc_admin.mint(&sender, &10_000);
+
+    let parties = [&sender, &recipient, &agent, &s.escrow.address, &s.dispute.address];
+    let before = balances(&s, &parties);
+
+    let id = s.escrow.create_escrow(&sender, &recipient, &agent, &10_000, &200);
+    s.escrow.dispute_escrow(&sender, &id);
+
+    // Arbitrators vote, then the resolution is finalized after the challenge period.
+    let did = s.dispute.open_dispute(&sender, &sender, &recipient, &10_000);
+    s.dispute.cast_vote(&s.arbitrator, &did, &true);
+    s.env.ledger().with_mut(|l| l.timestamp += 86_400);
+    s.dispute.finalize_resolution(&s.arbitrator, &did);
+
+    // Closing the disputed escrow releases the funds to the winner.
+    s.escrow.close_disputed_escrow(&s.admin, &id, &true);
+    assert_eq!(s.usdc.balance(&recipient), 10_000);
+
+    let after = balances(&s, &parties);
+    assert_eq!(before.iter().sum::<i128>(), after.iter().sum::<i128>());
+    assert_eq!(s.usdc.balance(&s.escrow.address), 0);
+}
+
+#[test]
+fn kyc_expiry_blocks_escrow_creation() {
+    let s = setup();
+    s.escrow.set_kyc_contract(&s.admin, &s.kyc.address);
+    s.escrow.set_kyc_required(&s.admin, &true);
+
+    let (sender, recipient, agent) = (
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+    );
+    s.usdc_admin.mint(&sender, &10_000);
+
+    let parties = [&sender, &recipient, &agent, &s.escrow.address];
+    let before = balances(&s, &parties);
+
+    s.kyc.attest(&s.admin, &sender, &Bytes::from_slice(&s.env, b"kyc-hash"));
+    assert!(s.kyc.is_valid_and_unexpired(&sender));
+
+    // Move time forward past the attestation's expiry.
+    s.env.ledger().with_mut(|l| l.timestamp += 365 * 86_400);
+    assert!(!s.kyc.is_valid_and_unexpired(&sender));
+
+    // Escrow creation is now rejected because KYC is required and expired.
+    assert!(s.escrow.try_create_escrow(&sender, &recipient, &agent, &10_000, &200).is_err());
+
+    let after = balances(&s, &parties);
+    assert_eq!(before, after);
 }

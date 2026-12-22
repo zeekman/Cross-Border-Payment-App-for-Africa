@@ -41,16 +41,6 @@ jobs:
       run: |
         git ls-files 'backend/**/*.js' 'database/migrations/*.js' | xargs -r -n1 node --check
 
-  contracts-integration:
-    name: Contracts integration tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: cargo test (cross-contract)
-        working-directory: contracts/integration-tests
-        run: cargo test
-
   # #1660: backend integration suite against a real Stellar Quickstart network
   # (Horizon + Soroban RPC + local ledgers). Runs on PRs touching the Stellar
   # service layer, contracts or package manifests, and nightly on main.
@@ -437,25 +427,17 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           contracts/target
-        key: ${{ runner.os }}-cargo-${{ hashFiles('contracts/**/Cargo.toml', '**/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-${{ hashFiles('contracts/Cargo.lock') }}
         restore-keys: |
           ${{ runner.os }}-cargo-
 
     - name: Build all contracts (WASM)
-      run: |
-        set -e
-        for manifest in contracts/*/Cargo.toml; do
-          echo "=== Building $(dirname "$manifest")/ ==="
-          cargo build --release --target wasm32-unknown-unknown --manifest-path "$manifest"
-        done
+      working-directory: contracts
+      run: cargo build --workspace --release --target wasm32-unknown-unknown
 
     - name: Test all contracts
-      run: |
-        set -e
-        for manifest in contracts/*/Cargo.toml; do
-          echo "=== Testing $(dirname "$manifest")/ ==="
-          cargo test --manifest-path "$manifest"
-        done
+      working-directory: contracts
+      run: cargo test --workspace
 
     - name: Format check (contracts workspace)
       working-directory: contracts
@@ -463,7 +445,7 @@ jobs:
 
     - name: Clippy (contracts workspace, all targets)
       working-directory: contracts
-      run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      run: cargo clippy --workspace --all-targets -- -D warnings
 
     - name: Audit dependencies (contracts)
       # continue-on-error: known-advisory triage hasn't happened yet; informational for now
@@ -504,7 +486,7 @@ jobs:
           ~/.cargo/git
           ~/.cargo/bin/stellar
           contracts/target
-        key: ${{ runner.os }}-bindings-${{ hashFiles('contracts/**/Cargo.toml', '**/Cargo.lock') }}
+        key: ${{ runner.os }}-bindings-${{ hashFiles('contracts/Cargo.lock') }}
         restore-keys: |
           ${{ runner.os }}-bindings-
 

@@ -185,6 +185,41 @@ user already holds in other vaults.
   that includes funds already paid out. `get_interest_reserve_balance()` exposes
   the reserve for the solvency invariant `token balance >= TotalLocked + reserve`.
 
+## Storage & TTL
+
+Soroban persistent entries expire unless their TTL is extended. The savings vault
+extends the TTL of every persistent key it writes, and exposes permissionless
+`extend_ttl(...)` helpers so anyone can keep records alive without waiting for a
+user action.
+
+| Key | Storage type | TTL policy |
+|---|---|---|
+| `Vault(user, vault_id)` | persistent | Extended on every write (deposit, withdraw, accrue_interest, claim_yield, emergency payout) and on reads where economical. Threshold = `TTL_THRESHOLD`, extend-to = `TTL_EXTEND_TO`. |
+| `VaultIds(user)` | persistent | Extended on every deposit / vault removal. Same threshold / extend-to as `Vault`. |
+| `UserTotal(user)` | persistent | Extended on every deposit / withdrawal that updates the running total. Same threshold / extend-to as `Vault`. |
+| `YieldAccrued(user)` | persistent | Extended on `distribute_yield`, `claim_yield` and emergency payouts. Same threshold / extend-to as `Vault`. |
+| `TotalLocked` | persistent | Extended on every deposit / withdrawal / emergency payout. Same threshold / extend-to as `Vault`. |
+| `InterestReserve` | persistent | Extended on `fund_interest_reserve`, interest accrual and payouts. Same threshold / extend-to as `Vault`. |
+| `InterestRate` / rate checkpoints | persistent | Extended on `set_interest_rate` and on accrual reads. Same threshold / extend-to as `Vault`. |
+| `EmergencyWithdrawalAnnounced`, `EmergencyActivated`, `EmergencyActivatedAt` | persistent | Extended on every emergency state transition and on the corresponding getters. Same threshold / extend-to as `Vault`. |
+| `Paused` (governance pause flag) | persistent | Extended on `pause` / `unpause` and on `is_paused`. Same threshold / extend-to as `Vault`. |
+| `Admin`, distributor addresses | instance | Bumped via `bump_instance` on every entry point. |
+
+### Long-lock vaults and TTL
+
+A vault with `unlock_time` at the maximum lock bound (`update_lock_bounds` allows long
+`max_secs`) can still be withdrawn after the lock expires **without manual restoration**,
+provided the entry has been kept alive. Because persistent entries are only extended when
+touched, a vault that sits untouched for longer than its TTL will be archived. To keep
+long-lock vaults alive, either:
+
+- call `accrue_interest(user, vault_id)` periodically (it extends the vault's TTL as a
+  side effect of the accrual write), or
+- call the permissionless `extend_ttl(...)` helper for the user's vaults.
+
+Operators and integrators are expected to run one of these periodically (well inside the
+TTL window) for any vault whose lock period approaches or exceeds the TTL.
+
 ## Operational Runbooks
 
 ### SC-036: Fee / Distributor Key Loss & Rotation Runbook

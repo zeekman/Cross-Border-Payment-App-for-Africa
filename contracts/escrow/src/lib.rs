@@ -504,15 +504,17 @@ impl EscrowContract {
             .instance()
             .set(&DataKey::PlatformFeeBps, &DEFAULT_PLATFORM_FEE_BPS);
         env.storage()
-            .instance()
             .persistent()
             .set(&DataKey::KycRequired, &true);
+        bump_persistent(&env, &DataKey::KycRequired);
         env.storage()
             .persistent()
             .set(&DataKey::RequiredKycTier, &DEFAULT_REQUIRED_KYC_TIER);
+        bump_persistent(&env, &DataKey::RequiredKycTier);
         env.storage()
             .persistent()
             .set(&DataKey::ContractVersion, &CONTRACT_VERSION);
+        bump_persistent(&env, &DataKey::ContractVersion);
         env.events().publish(
             (Symbol::new(&env, "Initialized"),),
             Initialized {
@@ -1327,6 +1329,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &escrow);
+        bump_persistent(&env, &DataKey::Escrow(escrow_id));
 
         // External call after state is committed (Interactions step).
         token::Client::new(&env, &usdc_address).transfer(
@@ -1347,11 +1350,13 @@ impl EscrowContract {
     /// Permissionless auto-refund triggered by anyone once the escrow expiry timestamp
     /// has passed. Refunds the full remaining balance to the original sender.
     pub fn expire_escrow(env: Env, escrow_id: u64) {
+        bump_instance(&env);
         let mut escrow: Escrow = env
             .storage()
             .persistent()
             .get(&DataKey::Escrow(escrow_id))
             .unwrap_or_else(|| panic_with_error!(env, Error::EscrowNotFound));
+        bump_persistent(&env, &DataKey::Escrow(escrow_id));
 
         if escrow.status != EscrowStatus::Pending {
             panic_with_error!(env, Error::EscrowNotPending);
@@ -1375,9 +1380,11 @@ impl EscrowContract {
         );
 
         escrow.status = EscrowStatus::Cancelled;
+        escrow.updated_at = now;
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &escrow);
+        bump_persistent(&env, &DataKey::Escrow(escrow_id));
 
         env.events().publish(
             (Symbol::new(&env, "EscrowExpired"),),
@@ -1445,6 +1452,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::AccumulatedFees, &(current_fees - amount));
+        bump_persistent(&env, &DataKey::AccumulatedFees);
 
         env.events().publish(
             (Symbol::new(&env, "FeesWithdrawn"),),
@@ -1501,6 +1509,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &escrow);
+        bump_persistent(&env, &DataKey::Escrow(escrow_id));
 
         env.events().publish(
             (Symbol::new(&env, "FeeUpdated"),),
@@ -1525,6 +1534,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::PlatformFeeBps, &fee_bps);
+        bump_persistent(&env, &DataKey::PlatformFeeBps);
         env.events().publish(
             (Symbol::new(&env, "PlatformFeeUpdated"),),
             PlatformFeeUpdated {
@@ -1649,6 +1659,7 @@ impl EscrowContract {
             env.storage()
                 .persistent()
                 .set(&DataKey::Escrow(next_id), &escrow);
+            bump_persistent(&env, &DataKey::Escrow(next_id));
 
             env.events().publish(
                 (Symbol::new(&env, "EscrowCreated"),),
@@ -1666,6 +1677,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::EscrowCounter, &current_id);
+        bump_persistent(&env, &DataKey::EscrowCounter);
 
         env.events().publish(
             (Symbol::new(&env, "EscrowBatchCreated"),),
@@ -1715,6 +1727,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::KycContractAddress, &kyc_contract);
+        bump_persistent(&env, &DataKey::KycContractAddress);
     }
 
     /// Remove the KYC contract address. Only admin may call this.
@@ -1738,6 +1751,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::KycRequired, &required);
+        bump_persistent(&env, &DataKey::KycRequired);
         if required {
             env.events().publish(
                 (Symbol::new(&env, "KycCheckEnabled"),),
@@ -1765,6 +1779,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::RequiredKycTier, &tier);
+        bump_persistent(&env, &DataKey::RequiredKycTier);
         env.events().publish(
             (Symbol::new(&env, "RequiredKycTierUpdated"),),
             RequiredKycTierUpdated {
@@ -1785,6 +1800,7 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::DisputeContractAddress, &dispute_contract);
+        bump_persistent(&env, &DataKey::DisputeContractAddress);
     }
 
     /// Get the dispute-resolution contract address, or None if not set.
@@ -1832,6 +1848,32 @@ impl EscrowContract {
     /// The current admin address.
     pub fn get_admin(env: Env) -> Address {
         governance::get_admin(&env)
+    }
+
+    /// Permissionless TTL extension for a long-lived escrow record (#1611).
+    ///
+    /// Anyone may call this to keep an escrow (and any dispute records tied to
+    /// it) alive past its original TTL, e.g. while it awaits payout or is in
+    /// dispute. Panics with `EscrowNotFound` if the escrow does not exist.
+    pub fn extend_ttl(env: Env, escrow_id: u64) {
+        bump_instance(&env);
+        let key = DataKey::Escrow(escrow_id);
+        if !env.storage().persistent().has(&key) {
+            panic_with_error!(env, Error::EscrowNotFound);
+        }
+        bump_persistent(&env, &key);
+        let dispute_key = DataKey::EscrowDispute(escrow_id);
+        if env.storage().persistent().has(&dispute_key) {
+            bump_persistent(&env, &dispute_key);
+        }
+        let winner_key = DataKey::EscrowDisputeWinner(escrow_id);
+        if env.storage().persistent().has(&winner_key) {
+            bump_persistent(&env, &winner_key);
+        }
+        let confirmed_key = DataKey::DeliveryConfirmedAt(escrow_id);
+        if env.storage().persistent().has(&confirmed_key) {
+            bump_persistent(&env, &confirmed_key);
+        }
     }
 }
 

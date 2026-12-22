@@ -25,8 +25,9 @@ import { useCurrency } from '../context/CurrencyContext';
 import { BalanceCardSkeleton, TransactionRowSkeleton } from '../components/Skeleton';
 import { useWallet } from '../context/WalletContext';
 import api from '../utils/api';
-import { formatAmount, truncateAddress } from '../utils/currency';
+import { truncateAddress } from '../utils/currency';
 import { useExchangeRates } from '../hooks/useExchangeRates';
+import { useFormatters } from '../hooks/useFormatters';
 import { useCountUp } from '../hooks/useCountUp';
 import { usePaymentStream } from '../hooks/usePaymentStream';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -53,6 +54,7 @@ export default function Dashboard() {
   const { user, updateUser } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const { formatCrypto, formatFiat, formatDate, formatRelativeTime } = useFormatters();
 
   // Issue #454: PIN setup prompt on first login
   const [showPINSetup, setShowPINSetup] = useState(false);
@@ -276,13 +278,13 @@ export default function Dashboard() {
             {displayBalance == null ? (
               <span className="text-4xl font-bold text-white">—</span>
             ) : (
-              <BalanceDisplay balance={parseFloat(displayBalance)} currency={selectedCurrency} />
+              <BalanceDisplay balance={parseFloat(displayBalance)} currency={selectedCurrency} formatFiat={formatFiat} formatCrypto={formatCrypto} />
             )}
             <span className="text-primary-200 mb-1">{selectedCurrency}</span>
           </div>
           {xlmAvailable !== null && selectedCurrency === 'XLM' && (
             <p className="text-primary-200 text-xs mb-2">
-              Available to send: {parseFloat(xlmAvailable).toLocaleString()} XLM
+              Available to send: {formatCrypto(xlmAvailable, 'XLM')}
             </p>
           )}
 
@@ -307,7 +309,7 @@ export default function Dashboard() {
                     <span>
                       {flag} {b.asset}
                     </span>
-                    <span>{parseFloat(b.balance).toLocaleString()}</span>
+                    <span>{formatCrypto(b.balance, b.asset)}</span>
                   </button>
                 );
               })}
@@ -397,7 +399,7 @@ export default function Dashboard() {
                     </span>
                   </div>
                   <span className="text-sm font-semibold text-white">
-                    {parseFloat(xlm).toLocaleString()} XLM
+                    {formatCrypto(xlm, 'XLM')}
                   </span>
                 </button>
               );
@@ -497,11 +499,11 @@ export default function Dashboard() {
                       {p.recipient_wallet.slice(0, 8)}…{p.recipient_wallet.slice(-4)}
                     </p>
                     <p className="text-xs text-gray-500 capitalize">
-                      {p.frequency} · Next: {new Date(p.next_run_at).toLocaleDateString()}
+                      {p.frequency} · Next: {formatDate(p.next_run_at)}
                     </p>
                   </div>
                   <span className="text-sm font-semibold text-primary-400 shrink-0">
-                    {p.amount} {p.asset}
+                    {formatCrypto(p.amount, p.asset)}
                   </span>
                 </div>
               ))}
@@ -517,7 +519,7 @@ export default function Dashboard() {
         onSuccess={() => updateUser({ pin_setup_completed: true })}
       />
 
-      <RecentTransactions navigate={navigate} t={t} displayCurrency={selectedCurrency} rates={rates} activeWalletId={activeWalletId} transactions={transactions} txError={txError} loading={loading} refreshing={refreshing} anchorLoading={anchorLoading} transactionsError={transactionsError} loadDashboard={loadDashboard} handleAnchorAction={handleAnchorAction} />
+      <RecentTransactions navigate={navigate} t={t} displayCurrency={selectedCurrency} rates={rates} activeWalletId={activeWalletId} transactions={transactions} txError={txError} loading={loading} refreshing={refreshing} anchorLoading={anchorLoading} transactionsError={transactionsError} loadDashboard={loadDashboard} handleAnchorAction={handleAnchorAction} formatCrypto={formatCrypto} formatFiat={formatFiat} formatRelativeTime={formatRelativeTime} />
     </div>
   );
 }

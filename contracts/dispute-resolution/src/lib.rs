@@ -968,6 +968,9 @@ impl DisputeResolutionContract {
             .instance()
             .get(&DataKey::Arbitrator)
             .expect("not initialized");
+        if env.storage().persistent().has(&DataKey::Arbitrator) {
+            bump_persistent(env, &DataKey::Arbitrator);
+        }
 
         if arbitrator != stored_arbitrator {
             panic_with_error!(env, Error::NotArbitrator);
@@ -1149,11 +1152,17 @@ impl DisputeResolutionContract {
                 bump_persistent(env, &DataKey::SubstituteSuperArbitrator(dispute_id));
                 substitute
             }
-            None => env
-                .storage()
-                .instance()
-                .get(&DataKey::SuperArbitrator)
-                .expect("super arbitrator not set"),
+            None => {
+                let super_arbitrator: Address = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::SuperArbitrator)
+                    .expect("super arbitrator not set");
+                if env.storage().persistent().has(&DataKey::SuperArbitrator) {
+                    bump_persistent(env, &DataKey::SuperArbitrator);
+                }
+                super_arbitrator
+            }
         };
 
         if super_arbitrator != stored_super {
@@ -1270,6 +1279,7 @@ impl DisputeResolutionContract {
 
     /// Update the filing fee required to open a dispute. Admin only.
     pub fn update_filing_fee(env: Env, admin: Address, new_fee: i128) {
+        bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
@@ -1279,10 +1289,12 @@ impl DisputeResolutionContract {
             panic_with_error!(env, Error::FilingFeeTooHigh);
         }
         env.storage().persistent().set(&DataKey::FilingFee, &new_fee);
+        bump_persistent(&env, &DataKey::FilingFee);
     }
 
     /// Update the address that receives forfeited filing fees. Admin only.
     pub fn set_fee_distributor_address(env: Env, admin: Address, fee_distributor: Address) {
+        bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
@@ -1291,15 +1303,18 @@ impl DisputeResolutionContract {
         env.storage()
             .persistent()
             .set(&DataKey::FeeDistributorAddress, &fee_distributor);
+        bump_persistent(&env, &DataKey::FeeDistributorAddress);
     }
 
     fn record_filing_fee(env: &Env, dispute_id: u64, opener: &Address, fee: i128) {
         env.storage()
             .persistent()
             .set(&DataKey::FilingFeeHolder(dispute_id), opener);
+        bump_persistent(env, &DataKey::FilingFeeHolder(dispute_id));
         env.storage()
             .persistent()
             .set(&DataKey::FilingFeePaid(dispute_id), &fee);
+        bump_persistent(env, &DataKey::FilingFeePaid(dispute_id));
     }
 
     fn settle_filing_fee(env: &Env, dispute_id: u64, winner: &Address, usdc: &Address) {
@@ -1315,6 +1330,9 @@ impl DisputeResolutionContract {
                     .get(&DataKey::FilingFee)
                     .unwrap_or(50_000000)
             });
+        if env.storage().persistent().has(&DataKey::FilingFeePaid(dispute_id)) {
+            bump_persistent(env, &DataKey::FilingFeePaid(dispute_id));
+        }
         if fee_amount <= 0 {
             return;
         }
@@ -1324,6 +1342,7 @@ impl DisputeResolutionContract {
             .persistent()
             .get(&DataKey::FilingFeeHolder(dispute_id))
         {
+            bump_persistent(env, &DataKey::FilingFeeHolder(dispute_id));
             if winner == &holder {
                 token::Client::new(env, usdc).transfer(
                     &env.current_contract_address(),
@@ -1336,6 +1355,7 @@ impl DisputeResolutionContract {
                     .persistent()
                     .get(&DataKey::FeeDistributorAddress)
                     .expect("fee distributor not configured");
+                bump_persistent(env, &DataKey::FeeDistributorAddress);
                 token::Client::new(env, usdc).transfer(
                     &env.current_contract_address(),
                     &fee_distributor,
@@ -1347,28 +1367,55 @@ impl DisputeResolutionContract {
 
     /// Return the full dispute record for the given ID.
     pub fn get_dispute(env: Env, dispute_id: u64) -> Dispute {
-        env.storage()
-            .persistent()
-            .get(&DataKey::Dispute(dispute_id))
-            .expect("dispute not found")
+        bump_instance(&env);
+        load_dispute(&env, dispute_id)
+    }
+
+    /// Publicly callable TTL extension for a dispute and its associated
+    /// persistent records. Anyone may call this to keep a long-lived dispute
+    /// (e.g. one awaiting payout or in appeal) alive without mutating it.
+    pub fn extend_ttl(env: Env, dispute_id: u64) {
+        bump_instance(&env);
+        // Panics if the dispute does not exist.
+        let _ = load_dispute(&env, dispute_id);
+        for key in [
+            DataKey::DisputeAgent(dispute_id),
+            DataKey::PayoutConfirmed(dispute_id),
+            DataKey::EscrowRef(dispute_id),
+            DataKey::RulingForAgent(dispute_id),
+            DataKey::FilingFeeHolder(dispute_id),
+            DataKey::FilingFeePaid(dispute_id),
+            DataKey::EvidenceCount(dispute_id),
+            DataKey::SubstituteSuperArbitrator(dispute_id),
+        ] {
+            if env.storage().persistent().has(&key) {
+                bump_persistent(&env, &key);
+            }
+        }
     }
 
     /// Payout agent of an escrow dispute, or `None` for free-form disputes.
     pub fn get_dispute_agent(env: Env, dispute_id: u64) -> Option<Address> {
+        bump_instance(&env);
         dispute_agent(&env, dispute_id)
     }
 
     /// Whether the agent had confirmed delivery before the escrow dispute opened.
     pub fn is_payout_confirmed(env: Env, dispute_id: u64) -> bool {
+        bump_instance(&env);
         payout_confirmed(&env, dispute_id)
     }
 
     /// Number of evidence entries recorded for a dispute.
     pub fn get_evidence_count(env: Env, dispute_id: u64) -> u32 {
-        env.storage()
+        let count: Option<u32> = env
+            .storage()
             .persistent()
-            .get(&DataKey::EvidenceCount(dispute_id))
-            .unwrap_or(0)
+            .get(&DataKey::EvidenceCount(dispute_id));
+        if count.is_some() {
+            bump_persistent(&env, &DataKey::EvidenceCount(dispute_id));
+        }
+        count.unwrap_or(0)
     }
 
     /// Page through a dispute's evidence in submission order, starting at
@@ -1380,11 +1427,13 @@ impl DisputeResolutionContract {
         let mut out: Vec<EvidenceEntry> = Vec::new(&env);
         let mut i = start;
         while i < end {
+            let key = DataKey::Evidence(dispute_id, i);
             if let Some(entry) = env
                 .storage()
                 .persistent()
-                .get::<DataKey, EvidenceEntry>(&DataKey::Evidence(dispute_id, i))
+                .get::<DataKey, EvidenceEntry>(&key)
             {
+                bump_persistent(&env, &key);
                 out.push_back(entry);
             }
             i += 1;
@@ -1396,17 +1445,20 @@ impl DisputeResolutionContract {
     /// The proposal is stored but the active arbitrator is unchanged until the
     /// nominee accepts.
     pub fn propose_new_arbitrator(env: Env, admin: Address, new_arbitrator: Address) {
+        bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
             panic_with_error!(env, Error::NotAdmin);
         }
         env.storage().persistent().set(&DataKey::PendingArbitrator, &new_arbitrator);
+        bump_persistent(&env, &DataKey::PendingArbitrator);
     }
 
     /// Step 2 of two-step arbitrator handoff. The proposed address accepts and
     /// becomes the active arbitrator, clearing the pending slot.
     pub fn accept_arbitrator(env: Env, new_arbitrator: Address) {
+        bump_instance(&env);
         new_arbitrator.require_auth();
         let pending: Address = env
             .storage()
@@ -1417,6 +1469,7 @@ impl DisputeResolutionContract {
             panic_with_error!(env, Error::NotPendingArbitrator);
         }
         env.storage().persistent().set(&DataKey::Arbitrator, &new_arbitrator);
+        bump_persistent(&env, &DataKey::Arbitrator);
         env.storage().persistent().remove(&DataKey::PendingArbitrator);
     }
 
@@ -1426,12 +1479,14 @@ impl DisputeResolutionContract {
     /// * `admin`            — Must match the admin address set during `initialize`.
     /// * `super_arbitrator` — New super-arbitrator address.
     pub fn set_super_arbitrator(env: Env, admin: Address, super_arbitrator: Address) {
+        bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
             panic_with_error!(env, Error::NotAdmin);
         }
         env.storage().persistent().set(&DataKey::SuperArbitrator, &super_arbitrator);
+        bump_persistent(&env, &DataKey::SuperArbitrator);
     }
 
     /// Admin escalation path for a conflicted super-arbitrator (SC-207).
@@ -1458,6 +1513,9 @@ impl DisputeResolutionContract {
             .get(&DataKey::Admin)
             .or_else(|| env.storage().persistent().get(&DataKey::Admin))
             .expect("not initialized");
+        if env.storage().persistent().has(&DataKey::Admin) {
+            bump_persistent(&env, &DataKey::Admin);
+        }
         if admin != stored_admin {
             panic_with_error!(env, Error::NotAdmin);
         }
@@ -1475,6 +1533,9 @@ impl DisputeResolutionContract {
             .instance()
             .get(&DataKey::SuperArbitrator)
             .expect("super arbitrator not set");
+        if env.storage().persistent().has(&DataKey::SuperArbitrator) {
+            bump_persistent(&env, &DataKey::SuperArbitrator);
+        }
         if !is_party(&env, &dispute, &stored_super) {
             panic_with_error!(env, Error::SuperArbitratorNotParty);
         }
@@ -1503,6 +1564,7 @@ impl DisputeResolutionContract {
     /// * `admin`          — Must match the admin address set during `initialize`.
     /// * `escrow_contract` — The escrow contract address.
     pub fn set_escrow_contract(env: Env, admin: Address, escrow_contract: Address) {
+        bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
@@ -1511,11 +1573,16 @@ impl DisputeResolutionContract {
         env.storage()
             .persistent()
             .set(&DataKey::EscrowContract, &escrow_contract);
+        bump_persistent(&env, &DataKey::EscrowContract);
     }
 
     /// Return the registered escrow contract address, or None if not set.
     pub fn get_escrow_contract(env: Env) -> Option<Address> {
-        env.storage().persistent().get(&DataKey::EscrowContract)
+        let escrow: Option<Address> = env.storage().persistent().get(&DataKey::EscrowContract);
+        if escrow.is_some() {
+            bump_persistent(&env, &DataKey::EscrowContract);
+        }
+        escrow
     }
 
     // ── Admin rotation (two-step, timelocked) ─────────────────────────────────
@@ -1544,15 +1611,19 @@ impl DisputeResolutionContract {
 
     /// Return the pending admin proposal as `(new_admin, eta)`, if any.
     pub fn get_pending_admin(env: Env) -> Option<(Address, u64)> {
+        bump_instance(&env);
         governance::get_pending_admin(&env)
     }
 
     /// Return the current admin address.
     pub fn get_admin(env: Env) -> Address {
-        env.storage()
+        let admin: Address = env
+            .storage()
             .persistent()
             .get(&DataKey::Admin)
-            .expect("not initialized")
+            .expect("not initialized");
+        bump_persistent(&env, &DataKey::Admin);
+        admin
     }
 
     // ── Multi-arbitrator panel ────────────────────────────────────────────────
@@ -1573,6 +1644,7 @@ impl DisputeResolutionContract {
     /// * `dispute_id`    — ID returned by `open_dispute`.
     /// * `for_recipient` — `true` = vote for recipient; `false` = vote for sender.
     pub fn cast_vote(env: Env, arbitrator: Address, dispute_id: u64, for_recipient: bool) {
+        bump_instance(&env);
         arbitrator.require_auth();
 
         // Verify the caller is a registered panel arbitrator.
@@ -1581,6 +1653,7 @@ impl DisputeResolutionContract {
             .persistent()
             .get(&DataKey::Arbitrators)
             .unwrap_or_else(|| Vec::new(&env));
+        bump_persistent(&env, &DataKey::Arbitrators);
 
         let mut is_member = false;
         for i in 0..panel.len() {
@@ -1603,11 +1676,7 @@ impl DisputeResolutionContract {
         }
 
         // Dispute must be Open.
-        let mut dispute: Dispute = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Dispute(dispute_id))
-            .expect("dispute not found");
+        let mut dispute: Dispute = load_dispute(&env, dispute_id);
 
         if dispute.status != DisputeStatus::Open {
             panic_with_error!(env, Error::DisputeNotOpen);
@@ -1621,6 +1690,7 @@ impl DisputeResolutionContract {
         env.storage()
             .persistent()
             .set(&DataKey::Vote(dispute_id, arbitrator.clone()), &for_recipient);
+        bump_persistent(&env, &DataKey::Vote(dispute_id, arbitrator.clone()));
 
         // Tally all votes cast so far for this dispute. Recused (conflicted)
         // members are excluded from the quorum denominator, so `panel_size`
@@ -1638,6 +1708,7 @@ impl DisputeResolutionContract {
             panel_size += 1;
             let key = DataKey::Vote(dispute_id, member);
             if let Some(vote) = env.storage().persistent().get::<DataKey, bool>(&key) {
+                bump_persistent(&env, &key);
                 total_votes += 1;
                 if vote {
                     votes_for_recipient += 1;
@@ -1663,6 +1734,9 @@ impl DisputeResolutionContract {
             .persistent()
             .get(&DataKey::QuorumBps)
             .unwrap_or(DEFAULT_QUORUM_BPS);
+        if env.storage().persistent().has(&DataKey::QuorumBps) {
+            bump_persistent(&env, &DataKey::QuorumBps);
+        }
 
         // A side reaches quorum when its vote share (in bps) of the eligible
         // (non-recused) panel strictly exceeds quorum_bps:
@@ -1682,6 +1756,7 @@ impl DisputeResolutionContract {
                 .persistent()
                 .get(&DataKey::UsdcAddress)
                 .unwrap();
+            bump_persistent(&env, &DataKey::UsdcAddress);
 
             let release_to_recipient = quorum_for_recipient;
 
@@ -1693,9 +1768,7 @@ impl DisputeResolutionContract {
                 dispute.sender.clone()
             };
 
-            env.storage()
-                .persistent()
-                .set(&DataKey::Dispute(dispute_id), &dispute);
+            store_dispute(&env, &dispute);
 
             Self::settle_filing_fee(&env, dispute_id, &winner, &usdc);
             token::Client::new(&env, &usdc).transfer(
@@ -1716,9 +1789,7 @@ impl DisputeResolutionContract {
             );
         } else {
             // No quorum yet — persist the unchanged dispute record.
-            env.storage()
-                .persistent()
-                .set(&DataKey::Dispute(dispute_id), &dispute);
+            store_dispute(&env, &dispute);
         }
     }
 
@@ -1731,6 +1802,7 @@ impl DisputeResolutionContract {
     /// * `admin`      — Must match the admin address set during `initialize`.
     /// * `arbitrator` — Address to add to the panel.
     pub fn add_arbitrator(env: Env, admin: Address, arbitrator: Address) {
+        bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
@@ -1756,6 +1828,7 @@ impl DisputeResolutionContract {
 
         panel.push_back(arbitrator);
         env.storage().persistent().set(&DataKey::Arbitrators, &panel);
+        bump_persistent(&env, &DataKey::Arbitrators);
     }
 
     /// Remove an address from the arbitrator panel. Admin only.
@@ -1766,6 +1839,7 @@ impl DisputeResolutionContract {
     /// * `admin`      — Must match the admin address set during `initialize`.
     /// * `arbitrator` — Address to remove from the panel.
     pub fn remove_arbitrator(env: Env, admin: Address, arbitrator: Address) {
+        bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
@@ -1794,6 +1868,7 @@ impl DisputeResolutionContract {
         }
 
         env.storage().persistent().set(&DataKey::Arbitrators, &new_panel);
+        bump_persistent(&env, &DataKey::Arbitrators);
     }
 
     /// Set the quorum threshold in basis points. Admin only.
@@ -1802,6 +1877,7 @@ impl DisputeResolutionContract {
     /// * `admin`      — Must match the admin address set during `initialize`.
     /// * `quorum_bps` — New threshold. Must be in range 1..=10_000.
     pub fn set_quorum_bps(env: Env, admin: Address, quorum_bps: u32) {
+        bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
@@ -1811,22 +1887,27 @@ impl DisputeResolutionContract {
             panic_with_error!(env, Error::InvalidQuorum);
         }
         env.storage().persistent().set(&DataKey::QuorumBps, &quorum_bps);
+        bump_persistent(&env, &DataKey::QuorumBps);
     }
 
     /// Return the current arbitrator panel.
     pub fn get_arbitrators(env: Env) -> Vec<Address> {
-        env.storage()
+        let panel: Vec<Address> = env
+            .storage()
             .persistent()
             .get(&DataKey::Arbitrators)
-            .unwrap_or_else(|| Vec::new(&env))
+            .unwrap_or_else(|| Vec::new(&env));
+        bump_persistent(&env, &DataKey::Arbitrators);
+        panel
     }
 
     /// Return the current quorum threshold in basis points.
     pub fn get_quorum_bps(env: Env) -> u32 {
-        env.storage()
-            .persistent()
-            .get(&DataKey::QuorumBps)
-            .unwrap_or(DEFAULT_QUORUM_BPS)
+        let quorum: Option<u32> = env.storage().persistent().get(&DataKey::QuorumBps);
+        if quorum.is_some() {
+            bump_persistent(&env, &DataKey::QuorumBps);
+        }
+        quorum.unwrap_or(DEFAULT_QUORUM_BPS)
     }
 
     /// Get paginated dispute IDs for a user (as sender or recipient).
@@ -1834,8 +1915,9 @@ impl DisputeResolutionContract {
     pub fn get_disputes_for_user(env: Env, user: Address, start: u32, limit: u32) -> Vec<u64> {
         let capped_limit = afripay_types::clamp_limit(limit);
         let user_disputes: Vec<u64> = env.storage().persistent()
-            .get(&DataKey::UserDisputes(user))
+            .get(&DataKey::UserDisputes(user.clone()))
             .unwrap_or_else(|| Vec::new(&env));
+        bump_persistent(&env, &DataKey::UserDisputes(user));
 
         let total: u32 = user_disputes.len();
         let actual_start = start.min(total);
@@ -1862,6 +1944,11 @@ impl DisputeResolutionContract {
         let mut result: Vec<u64> = Vec::new(&env);
         for i in actual_start..actual_end {
             result.push_back(i + 1); // Dispute IDs are 1-indexed
+            // Keep each listed dispute record alive while paging through it.
+            let key = DataKey::Dispute(i + 1);
+            if env.storage().persistent().has(&key) {
+                bump_persistent(&env, &key);
+            }
         }
         result
     }

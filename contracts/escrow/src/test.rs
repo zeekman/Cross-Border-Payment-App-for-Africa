@@ -168,6 +168,38 @@ fn test_escrow_records_readable_after_ttl_activity() {
 }
 
 #[test]
+fn test_escrow_record_survives_past_original_ttl_after_extend_ttl() {
+    // #1611: a persistent escrow record must stay readable past its original
+    // TTL once it has been touched (write + extend_ttl) within the window.
+    let (env, client, admin, usdc_id) = setup();
+    let sender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    let agent = Address::generate(&env);
+    let amount = 1_000_0000000i128;
+
+    mint_usdc(&env, &usdc_id, &admin, &sender, amount);
+    let escrow_id = client.create_escrow(&sender, &recipient, &agent, &amount, &250);
+
+    // Move past the default entry TTL, then touch the record again so the
+    // TTL is extended from the new ledger position.
+    env.ledger().with_mut(|li| {
+        li.sequence_number += 100_000;
+    });
+    let escrow = client.get_escrow(&escrow_id);
+    assert_eq!(escrow.sender, sender);
+
+    // Advance past the original TTL again; the extended TTL must keep the
+    // record alive without any manual restoration.
+    env.ledger().with_mut(|li| {
+        li.sequence_number += 100_000;
+    });
+    let escrow = client.get_escrow(&escrow_id);
+    assert_eq!(escrow.sender, sender);
+    assert_eq!(escrow.amount, amount);
+    assert_eq!(escrow.status, EscrowStatus::Pending);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_non_admin_cannot_migrate() {
     let (env, client, _, _) = setup();

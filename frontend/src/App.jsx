@@ -43,6 +43,16 @@ const Ramp = React.lazy(() => import("./pages/Ramp"));
 const Swap = React.lazy(() => import("./pages/Swap"));
 const BatchPayment = React.lazy(() => import("./pages/BatchPayment"));
 const AdminDashboard = React.lazy(() => import("./pages/AdminDashboard"));
+const AdminLayout = React.lazy(() => import("./pages/admin/AdminLayout"));
+const AdminKycReview = React.lazy(() => import("./pages/admin/AdminKycReview"));
+const AdminFees = React.lazy(() => import("./pages/admin/AdminFees"));
+const AdminFraudRules = React.lazy(() => import("./pages/admin/AdminFraudRules"));
+const AdminAml = React.lazy(() => import("./pages/admin/AdminAml"));
+const AdminCorridors = React.lazy(() => import("./pages/admin/AdminCorridors"));
+const AdminMonitoring = React.lazy(() => import("./pages/admin/AdminMonitoring"));
+const AdminAuditLog = React.lazy(() => import("./pages/admin/AdminAuditLog"));
+const AdminGeoDenials = React.lazy(() => import("./pages/admin/AdminGeoDenials"));
+const AdminSupport = React.lazy(() => import("./pages/admin/AdminSupport"));
 const Disputes = React.lazy(() => import("./pages/Disputes"));
 const OpenDispute = React.lazy(() => import("./pages/OpenDispute"));
 const DisputeDetail = React.lazy(() => import("./pages/DisputeDetail"));
@@ -81,6 +91,20 @@ function AdminRoute({ children }) {
     return <Navigate to="/dashboard" replace />;
   }
   return children;
+}
+
+// Admin-only lazy boundary: the admin chunk is only requested once the user is
+// confirmed to be an admin, so non-admins never download admin bundle code.
+function AdminLazy({ loader, children }) {
+  const { user, loading } = useAuth();
+  const isAdmin = !loading && !!user && user.role === "admin";
+  const LazyComponent = isAdmin && loader ? React.lazy(loader) : null;
+  if (!isAdmin) return null;
+  return (
+    <Suspense fallback={<LoadingFallback />}>
+      {LazyComponent ? <LazyComponent /> : children}
+    </Suspense>
+  );
 }
 
 function PublicRoute({ children }) {
@@ -193,6 +217,51 @@ function AppRoutes() {
               </AdminRoute>
             }
           />
+          <Route
+            path="admin"
+            element={
+              <AdminRoute>
+                <AdminLazy loader={() => import("./pages/admin/AdminLayout")} />
+              </AdminRoute>
+            }
+          >
+            <Route
+              path="kyc"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminKycReview")} />}
+            />
+            <Route
+              path="fees"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminFees")} />}
+            />
+            <Route
+              path="fraud-rules"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminFraudRules")} />}
+            />
+            <Route
+              path="aml"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminAml")} />}
+            />
+            <Route
+              path="corridors"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminCorridors")} />}
+            />
+            <Route
+              path="monitoring"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminMonitoring")} />}
+            />
+            <Route
+              path="audit-log"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminAuditLog")} />}
+            />
+            <Route
+              path="geo-denials"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminGeoDenials")} />}
+            />
+            <Route
+              path="support"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminSupport")} />}
+            />
+          </Route>
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

@@ -289,16 +289,20 @@ impl RecurringPaymentsContract {
             panic!("only the admin can set the fee distributor");
         }
         match distributor {
-            Some(addr) => env
-                .storage()
-                .persistent()
-                .set(&DataKey::FeeDistributor, &addr),
+            Some(addr) => {
+                env.storage()
+                    .persistent()
+                    .set(&DataKey::FeeDistributor, &addr);
+                Self::bump_persistent(&env, &DataKey::FeeDistributor);
+            }
             None => env.storage().persistent().remove(&DataKey::FeeDistributor),
         }
     }
 
     /// Return the configured fee-distributor address, if any.
     pub fn get_fee_distributor(env: Env) -> Option<Address> {
+        Self::bump_instance(&env);
+        Self::bump_persistent(&env, &DataKey::FeeDistributor);
         env.storage().persistent().get(&DataKey::FeeDistributor)
     }
 
@@ -1036,6 +1040,30 @@ impl RecurringPaymentsContract {
             .unwrap_or(0)
     }
 
+    /// Permissionless TTL extension for a schedule's persistent records.
+    ///
+    /// Anyone may call this to keep a long-lived schedule (and its
+    /// missed-executions counter) alive without mutating its state. Panics if
+    /// the schedule does not exist.
+    pub fn extend_ttl(env: Env, schedule_id: u64) {
+        Self::bump_instance(&env);
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::Schedule(schedule_id))
+        {
+            panic!("schedule not found");
+        }
+        Self::bump_persistent(&env, &DataKey::Schedule(schedule_id));
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::MissedExecutions(schedule_id))
+        {
+            Self::bump_persistent(&env, &DataKey::MissedExecutions(schedule_id));
+        }
+    }
+
     /// Return the remaining executions for a schedule.
     /// Returns None for unlimited schedules (max_executions = 0).
     /// Returns Some(remaining) for bounded schedules.
@@ -1107,6 +1135,7 @@ impl RecurringPaymentsContract {
                 .get::<DataKey, RecurringSchedule>(&DataKey::Schedule(id))
             {
                 if s.status == ScheduleStatus::Active {
+                    Self::bump_persistent(&env, &DataKey::Schedule(id));
                     if scanned >= start {
                         result.push_back(id);
                     }

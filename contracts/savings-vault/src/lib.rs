@@ -236,6 +236,36 @@ impl SavingsVaultContract {
             .extend_ttl(key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
     }
 
+    /// Public TTL keeper: anyone may call this to keep a user's long-lived
+    /// persistent records (vaults, vault list, running total, accrued yield)
+    /// alive without touching their balances. Missing entries are skipped.
+    pub fn extend_ttl(env: Env, user: Address) {
+        Self::bump_instance(&env);
+        let ids_key = DataKey::UserVaults(user.clone());
+        if env.storage().persistent().has(&ids_key) {
+            Self::bump_persistent(&env, &ids_key);
+        }
+        let ids = Self::user_vault_ids(&env, &user);
+        for id in ids.iter() {
+            let vault_key = DataKey::Vault(user.clone(), id);
+            if env.storage().persistent().has(&vault_key) {
+                Self::bump_persistent(&env, &vault_key);
+            }
+        }
+        let total_key = DataKey::UserTotal(user.clone());
+        if env.storage().persistent().has(&total_key) {
+            Self::bump_persistent(&env, &total_key);
+        }
+        let yield_key = DataKey::YieldAccrued(user.clone());
+        if env.storage().persistent().has(&yield_key) {
+            Self::bump_persistent(&env, &yield_key);
+        }
+        let next_id_key = DataKey::NextVaultId(user);
+        if env.storage().persistent().has(&next_id_key) {
+            Self::bump_persistent(&env, &next_id_key);
+        }
+    }
+
     /// Propose a new admin. The current admin must authorise this; the
     /// rotation only completes once the new admin accepts after the
     /// governance timelock (see `governance::ADMIN_ROTATION_DELAY_SECS`).
@@ -1259,25 +1289,31 @@ impl SavingsVaultContract {
     /// created, fully withdrawn, or archived). SC-213: a missing vault must not
     /// look like one that unlocked at epoch 0.
     pub fn get_unlock_time(env: Env, user: Address, vault_id: u32) -> Option<u64> {
-        env.storage()
-            .persistent()
-            .get(&DataKey::Vault(user, vault_id))
-            .map(|v: Vault| v.unlock_time)
+        let key = DataKey::Vault(user, vault_id);
+        let vault: Option<Vault> = env.storage().persistent().get(&key);
+        if vault.is_some() {
+            Self::bump_persistent(&env, &key);
+        }
+        vault.map(|v| v.unlock_time)
     }
 
     /// Full state of one vault, or `None` if the vault does not exist (never
     /// created, fully withdrawn, or archived). SC-213: callers must handle the
     /// not-found case explicitly instead of receiving a zeroed `Vault`.
     pub fn get_vault(env: Env, user: Address, vault_id: u32) -> Option<Vault> {
-        env.storage()
-            .persistent()
-            .get(&DataKey::Vault(user, vault_id))
+        let key = DataKey::Vault(user, vault_id);
+        let vault: Option<Vault> = env.storage().persistent().get(&key);
+        if vault.is_some() {
+            Self::bump_persistent(&env, &key);
+        }
+        vault
     }
 
     /// Distribute yield from platform fees proportionally to all vault holders.
     /// Only the authorized distributor (typically fee-distributor contract) may call this.
     /// If total locked is zero, the amount is transferred to the admin as fallback.
     pub fn distribute_yield(env: Env, distributor: Address, amount: i128) {
+        Self::bump_instance(&env);
         distributor.require_auth();
 
         if amount <= 0 {
@@ -1338,6 +1374,7 @@ impl SavingsVaultContract {
 
     /// Claim accrued yield for the caller. Yield can be claimed without unlocking principal.
     pub fn claim_yield(env: Env, user: Address) {
+        Self::bump_instance(&env);
         user.require_auth();
 
         let yield_amount: i128 = env
@@ -1359,9 +1396,9 @@ impl SavingsVaultContract {
         // SC-209: Checks-Effects-Interactions: zero the claimable yield BEFORE
         // the token transfer, so nothing observing this contract during the
         // transfer can see (or claim) yield that has already been paid.
-        env.storage()
-            .persistent()
-            .set(&DataKey::YieldAccrued(user.clone()), &0i128);
+        let yield_key = DataKey::YieldAccrued(user.clone());
+        env.storage().persistent().set(&yield_key, &0i128);
+        Self::bump_persistent(&env, &yield_key);
 
         token::Client::new(&env, &token_address).transfer(
             &env.current_contract_address(),
@@ -1393,14 +1430,17 @@ impl SavingsVaultContract {
 
     /// Get the accrued yield for a user.
     pub fn get_yield_accrued(env: Env, user: Address) -> i128 {
-        env.storage()
-            .persistent()
-            .get(&DataKey::YieldAccrued(user))
-            .unwrap_or(0)
+        let key = DataKey::YieldAccrued(user);
+        let accrued: i128 = env.storage().persistent().get(&key).unwrap_or(0);
+        if env.storage().persistent().has(&key) {
+            Self::bump_persistent(&env, &key);
+        }
+        accrued
     }
 
     /// Update the minimum and maximum lock period bounds. Admin only.
     pub fn update_lock_bounds(env: Env, admin: Address, min_secs: u64, max_secs: u64) {
+        Self::bump_instance(&env);
         admin.require_auth();
         let stored_admin: Address = env
             .storage()
@@ -1418,7 +1458,9 @@ impl SavingsVaultContract {
         let old_max: u64 = env.storage().persistent().get(&DataKey::MaxLockSecs).unwrap_or(31536000);
 
         env.storage().persistent().set(&DataKey::MinLockSecs, &min_secs);
+        Self::bump_persistent(&env, &DataKey::MinLockSecs);
         env.storage().persistent().set(&DataKey::MaxLockSecs, &max_secs);
+        Self::bump_persistent(&env, &DataKey::MaxLockSecs);
 
         env.events().publish(
             (Symbol::new(&env, "LockBoundsUpdated"),),

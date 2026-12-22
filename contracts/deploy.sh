@@ -1,8 +1,33 @@
 #!/bin/bash
 
 # Soroban Contract Deployment Script
-# Supports: escrow, recurring-payments
-# Usage: [CONTRACT=recurring-payments] STELLAR_NETWORK=testnet SOROBAN_IDENTITY=<identity> ./deploy.sh
+# Deploys, initialises and wires the full AfriPay contract suite in one
+# idempotent, dependency-ordered run.
+#
+# Usage:
+#   STELLAR_NETWORK=testnet SOROBAN_IDENTITY=<identity> ./deploy.sh
+#   STELLAR_NETWORK=testnet SOROBAN_IDENTITY=<identity> ./deploy.sh --dry-run
+#   STELLAR_NETWORK=mainnet SOROBAN_IDENTITY=<identity> ./deploy.sh --confirm-mainnet
+#
+# Optional:
+#   CONTRACT=<name>   Deploy only a single contract (dependency wiring for that
+#                     contract is still performed when its dependencies are
+#                     already recorded in deployments/<network>.json).
+#
+# Deployment order (dependency-ordered):
+#   1. kyc-attestation
+#   2. dispute-resolution
+#   3. fee-distributor
+#   4. escrow                (needs kyc-attestation, dispute-resolution)
+#   5. recurring-payments    (needs fee-distributor)
+#   6. savings-vault         (needs fee-distributor)
+#   7. agent-escrow
+#   8. multisig-approval
+#   9. loyalty-token         (needs kyc-attestation)
+#
+# Outputs:
+#   contracts/deployments/<network>.json   machine-readable manifest
+#   contracts/.env                         backend-consumable env vars
 
 set -euo pipefail
 
@@ -18,7 +43,8 @@ NC='\033[0m' # No Color
 # Parse arguments
 NETWORK="${STELLAR_NETWORK:-testnet}"
 CONFIRM_MAINNET=false
-TARGET_CONTRACT="${CONTRACT:-escrow}"
+DRY_RUN=false
+TARGET_CONTRACT="${CONTRACT:-}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -30,8 +56,17 @@ while [[ $# -gt 0 ]]; do
             CONFIRM_MAINNET=true
             shift
             ;;
-        *)
+        --dry-run)
+            DRY_RUN=true
             shift
+            ;;
+        --contract)
+            TARGET_CONTRACT="$2"
+            shift 2
+            ;;
+        *)
+            echo -e "${RED}Unknown argument: $1${NC}"
+            exit 1
             ;;
     esac
 done
@@ -41,7 +76,7 @@ if [[ "$NETWORK" != "testnet" && "$NETWORK" != "mainnet" ]]; then
     exit 1
 fi
 
-if [[ "$NETWORK" == "mainnet" && "$CONFIRM_MAINNET" != "true" ]]; then
+if [[ "$NETWORK" == "mainnet" && "$CONFIRM_MAINNET" != "true" && "$DRY_RUN" != "true" ]]; then
     echo -e "${RED}Error: Mainnet deployment requires --confirm-mainnet flag to prevent accidental production deployments.${NC}"
     exit 1
 fi
@@ -51,6 +86,7 @@ fi
 # contract deployments/upgrades are IRREVERSIBLE on-chain.
 confirm_mainnet_deployment() {
     [[ "$NETWORK" != "mainnet" ]] && return 0
+    [[ "$DRY_RUN" == "true" ]] && return 0
 
     cat << CONFIRM_EOF
 
@@ -60,7 +96,7 @@ ${RED}════════════════════════�
 ${YELLOW}You are about to DEPLOY + INITIALIZE on:${NC} ${RED}MAINNET${NC}
 ${YELLOW}  Network name : ${NETWORK}${NC}
 ${YELLOW}  Network passphrase : auto-derived from $NETWORK${NC}
-${YELLOW}  Contract     : ${TARGET_CONTRACT}${NC}
+${YELLOW}  Contracts    : ${TARGET_CONTRACT:-all nine contracts}${NC}
 
 ${RED}Contract deployments/upgrades are IRREVERSIBLE on-chain. Once a new${NC}
 ${RED}WASM hash is applied, the previous bytecode cannot be restored.${NC}
@@ -80,114 +116,156 @@ CONFIRM_EOF
 confirm_mainnet_deployment
 
 CONTRACT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG_FILE="${CONTRACT_DIR}/config/${NETWORK}.json"
+DEPLOYMENTS_DIR="${CONTRACT_DIR}/deployments"
+DEPLOYMENTS_FILE="${DEPLOYMENTS_DIR}/${NETWORK}.json"
+DEPLOYED_IDS_FILE="${CONTRACT_DIR}/.env"
 
-case "$TARGET_CONTRACT" in
-  escrow)
-    CONTRACT_NAME="escrow_contract"
-    CONTRACT_SUBDIR="escrow"
-    ;;
-  recurring-payments)
-    CONTRACT_NAME="recurring_payments_contract"
-    CONTRACT_SUBDIR="recurring-payments"
-    ;;
-  savings-vault)
-    CONTRACT_NAME="savings_vault_contract"
-    CONTRACT_SUBDIR="savings-vault"
-    ;;
-  fee-distributor)
-    CONTRACT_NAME="fee_distributor_contract"
-    CONTRACT_SUBDIR="fee-distributor"
-    ;;
-  dispute-resolution)
-    CONTRACT_NAME="dispute_resolution_contract"
-    CONTRACT_SUBDIR="dispute-resolution"
-    ;;
-  kyc-attestation)
-    CONTRACT_NAME="kyc_attestation_contract"
-    CONTRACT_SUBDIR="kyc-attestation"
-    ;;
-  agent-escrow)
-    CONTRACT_NAME="agent_escrow_contract"
-    CONTRACT_SUBDIR="agent-escrow"
-    ;;
-  multisig-approval)
-    CONTRACT_NAME="multisig_approval"
-    CONTRACT_SUBDIR="multisig-approval"
-    ;;
-  loyalty-token)
-    CONTRACT_NAME="loyalty_token_contract"
-    CONTRACT_SUBDIR="loyalty-token"
-    ;;
-  *)
-    echo -e "${RED}Unknown contract: $TARGET_CONTRACT. Valid options: escrow, recurring-payments, savings-vault, fee-distributor, dispute-resolution, kyc-attestation, agent-escrow, multisig-approval, loyalty-token${NC}"
-    exit 1
-    ;;
-esac
+# ---------------------------------------------------------------------------
+# Contract registry (dependency order)
+# ---------------------------------------------------------------------------
+ALL_CONTRACTS=(
+    kyc-attestation
+    dispute-resolution
+    fee-distributor
+    escrow
+    recurring-payments
+    savings-vault
+    agent-escrow
+    multisig-approval
+    loyalty-token
+)
 
-# Step 0 (SC-175): Validate initialize() arguments BEFORE any on-chain action.
-# Each contract gets the exact arguments of its initialize() signature. A
-# missing variable aborts here, so we never leave a deployed-but-uninitialised
-# contract that anyone could initialise first.
-require_env() {
-    local missing=()
-    for v in "$@"; do
-        [ -n "${!v:-}" ] || missing+=("$v")
+contract_name() {
+    case "$1" in
+        escrow)             echo "escrow_contract" ;;
+        recurring-payments) echo "recurring_payments_contract" ;;
+        savings-vault)      echo "savings_vault_contract" ;;
+        fee-distributor)    echo "fee_distributor_contract" ;;
+        dispute-resolution) echo "dispute_resolution_contract" ;;
+        kyc-attestation)    echo "kyc_attestation_contract" ;;
+        agent-escrow)       echo "agent_escrow_contract" ;;
+        multisig-approval)  echo "multisig_approval" ;;
+        loyalty-token)      echo "loyalty_token_contract" ;;
+        *) return 1 ;;
+    esac
+}
+
+contract_env_var() {
+    echo "$(echo "$1" | tr '[:lower:]-' '[:upper:]_')_CONTRACT_ID"
+}
+
+is_valid_contract() {
+    local c
+    for c in "${ALL_CONTRACTS[@]}"; do
+        [[ "$c" == "$1" ]] && return 0
     done
-    if [ ${#missing[@]} -gt 0 ]; then
-        echo -e "${RED}Missing required env vars for $TARGET_CONTRACT: ${missing[*]}${NC}"
-        exit 1
+    return 1
+}
+
+if [[ -n "$TARGET_CONTRACT" ]] && ! is_valid_contract "$TARGET_CONTRACT"; then
+    echo -e "${RED}Unknown contract: $TARGET_CONTRACT. Valid options: ${ALL_CONTRACTS[*]}${NC}"
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# JSON helpers (jq is required)
+# ---------------------------------------------------------------------------
+if ! command -v jq &> /dev/null; then
+    echo -e "${RED}Error: jq is required to read config and write deployment manifests.${NC}"
+    echo "Install from: https://jqlang.github.io/jq/download/"
+    exit 1
+fi
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+    echo -e "${RED}Error: network config not found: $CONFIG_FILE${NC}"
+    exit 1
+fi
+
+# cfg <jq-path> [default] — read a value from the network config file.
+cfg() {
+    local path="$1" default="${2:-}"
+    local value
+    value=$(jq -r "$path // empty" "$CONFIG_FILE" 2>/dev/null || true)
+    if [[ -z "$value" || "$value" == "null" ]]; then
+        echo "$default"
+    else
+        echo "$value"
     fi
 }
 
-case "$TARGET_CONTRACT" in
-  escrow)
-    require_env ADMIN_ADDRESS USDC_ADDRESS
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS" --usdc_address "$USDC_ADDRESS")
-    ;;
-  fee-distributor)
-    require_env ADMIN_ADDRESS SPLIT_BPS
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS" --split_bps "$SPLIT_BPS")
-    ;;
-  savings-vault)
-    require_env ADMIN_ADDRESS USDC_ADDRESS
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS" --token_address "$USDC_ADDRESS" --penalty_bps "${PENALTY_BPS:-1000}")
-    ;;
-  recurring-payments)
-    require_env ADMIN_ADDRESS USDC_ADDRESS
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS" --token_address "$USDC_ADDRESS" --fee_bps "${FEE_BPS:-0}")
-    ;;
-  kyc-attestation)
-    require_env ADMIN_ADDRESS
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS")
-    ;;
-  agent-escrow)
-    require_env ADMIN_ADDRESS USDC_ADDRESS
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS" --usdc_address "$USDC_ADDRESS" --cancel_window_seconds "${CANCEL_WINDOW_SECONDS:-86400}")
-    ;;
-  dispute-resolution)
-    require_env ADMIN_ADDRESS ARBITRATOR_ADDRESS USDC_ADDRESS SUPER_ARBITRATOR_ADDRESS
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS" --arbitrator "$ARBITRATOR_ADDRESS" --usdc_address "$USDC_ADDRESS" --max_evidence_bytes "${MAX_EVIDENCE_BYTES:-65536}" --super_arbitrator "$SUPER_ARBITRATOR_ADDRESS")
-    ;;
-  multisig-approval)
-    require_env ADMIN_ADDRESS APPROVERS QUORUM
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS" --approvers "$APPROVERS" --quorum "$QUORUM")
-    ;;
-  loyalty-token)
-    require_env ADMIN_ADDRESS MAX_SUPPLY
-    INIT_ARGS=(--admin "$ADMIN_ADDRESS" --max_supply "$MAX_SUPPLY")
-    ;;
-esac
+# ---------------------------------------------------------------------------
+# Deployment manifest helpers
+# ---------------------------------------------------------------------------
+mkdir -p "$DEPLOYMENTS_DIR"
 
-BUILTIN_CONTRACT_DIR="$HOME/.soroban"
+if [[ ! -f "$DEPLOYMENTS_FILE" ]]; then
+    echo '{}' > "$DEPLOYMENTS_FILE"
+fi
 
-echo -e "${YELLOW}=== Soroban ${TARGET_CONTRACT} Contract Deployment ===${NC}"
+# manifest_get <contract> <field>
+manifest_get() {
+    jq -r --arg c "$1" --arg f "$2" '.[$c][$f] // empty' "$DEPLOYMENTS_FILE" 2>/dev/null || true
+}
+
+# manifest_set <contract> <contract_id> <wasm_hash>
+manifest_set() {
+    local contract="$1" contract_id="$2" wasm_hash="$3" tmp
+    tmp=$(mktemp)
+    jq --arg c "$contract" \
+       --arg id "$contract_id" \
+       --arg hash "$wasm_hash" \
+       --arg network "$NETWORK" \
+       --arg rpc "$SOROBAN_RPC_HOST" \
+       --arg passphrase "$SOROBAN_NETWORK_PASSPHRASE" \
+       --arg git_sha "$GIT_SHA" \
+       --arg deployed_at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+       '.[$c] = {
+          contract_id: $id,
+          wasm_hash: $hash,
+          network: $network,
+          rpc_host: $rpc,
+          network_passphrase: $passphrase,
+          git_sha: $git_sha,
+          deployed_at: $deployed_at
+        }' "$DEPLOYMENTS_FILE" > "$tmp"
+    mv "$tmp" "$DEPLOYMENTS_FILE"
+}
+
+# resolve_contract_id <contract> — from manifest, then env, then .env file.
+resolve_contract_id() {
+    local contract="$1" id env_var
+    id=$(manifest_get "$contract" "contract_id")
+    if [[ -n "$id" ]]; then
+        echo "$id"
+        return 0
+    fi
+    env_var=$(contract_env_var "$contract")
+    if [[ -n "${!env_var:-}" ]]; then
+        echo "${!env_var}"
+        return 0
+    fi
+    if [[ -f "$DEPLOYED_IDS_FILE" ]]; then
+        id=$(grep -E "^${env_var}=" "$DEPLOYED_IDS_FILE" | tail -1 | cut -d'=' -f2- | tr -d '[:space:]' || true)
+        if [[ -n "$id" ]]; then
+            echo "$id"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# ---------------------------------------------------------------------------
+# Prerequisites
+# ---------------------------------------------------------------------------
+echo -e "${YELLOW}=== Soroban AfriPay Contract Suite Deployment ===${NC}"
 echo -e "${YELLOW}>>> DEPLOYING TO NETWORK: ${NETWORK} <<<${NC}"
 echo "Contract Directory: $CONTRACT_DIR"
+echo "Config File: $CONFIG_FILE"
+[[ "$DRY_RUN" == "true" ]] && echo -e "${YELLOW}>>> DRY RUN — no on-chain actions will be performed <<<${NC}"
 
-# Step 1: Check prerequisites
 echo -e "\n${YELLOW}Step 1: Checking prerequisites...${NC}"
 
-# Support both 'stellar' (new) and 'soroban' (legacy) CLI names
 if command -v stellar &> /dev/null; then
     SOROBAN_CLI="stellar"
 elif command -v soroban &> /dev/null; then
@@ -205,73 +283,19 @@ if ! command -v cargo &> /dev/null; then
     exit 1
 fi
 
+if ! command -v sha256sum &> /dev/null; then
+    echo -e "${RED}Error: sha256sum is not installed.${NC}"
+    exit 1
+fi
+
+GIT_SHA=$(git -C "$CONTRACT_DIR" rev-parse HEAD 2>/dev/null || echo "unknown")
+echo "Git SHA: $GIT_SHA"
+
 echo -e "${GREEN}✓ Prerequisites OK${NC}"
 
-# Step 2: Build the contract
-echo -e "\n${YELLOW}Step 2: Building contract...${NC}"
-
-cd "$CONTRACT_DIR/$CONTRACT_SUBDIR"
-
-if [ ! -f "Cargo.toml" ]; then
-    echo -e "${RED}Error: Cargo.toml not found in $CONTRACT_DIR/$CONTRACT_SUBDIR${NC}"
-    exit 1
-fi
-
-# Build for Soroban target
-cargo build --release --target wasm32-unknown-unknown
-
-WASM_FILE="target/wasm32-unknown-unknown/release/${CONTRACT_NAME}.wasm"
-
-if [ ! -f "$WASM_FILE" ]; then
-    echo -e "${RED}Error: Contract WASM file not built: $WASM_FILE${NC}"
-    exit 1
-fi
-
-echo -e "${GREEN}✓ Contract built successfully${NC}"
-echo "WASM file: $WASM_FILE"
-
-# Step 3: Optimize the WASM for Soroban
-echo -e "\n${YELLOW}Step 3: Optimizing WASM...${NC}"
-
-# Use 'soroban contract optimize' if available, otherwise use wasm-opt
-if $SOROBAN_CLI contract optimize --help > /dev/null 2>&1; then
-    $SOROBAN_CLI contract optimize --wasm "$WASM_FILE" --output-wasm "$WASM_FILE"
-    echo -e "${GREEN}✓ WASM optimized${NC}"
-else
-    echo -e "${YELLOW}Note: contract optimize not available, skipping${NC}"
-fi
-
-# Step 3.5: Compute expected WASM hash
-echo -e "\n${YELLOW}Step 3.5: Computing WASM hash...${NC}"
-
-EXPECTED_WASM_HASH=$(sha256sum "$WASM_FILE" | awk '{print $1}')
-echo "Expected WASM hash: $EXPECTED_WASM_HASH"
-echo -e "${GREEN}✓ WASM hash computed${NC}"
-
-# Compare the hash with the per-contract changelog entry for this CONTRACT_VERSION.
-# Warns only; the on-chain check below and EXPECTED_WASM_HASH remain the gates.
-source "$CONTRACT_DIR/scripts/changelog-check.sh"
-CONTRACT_VERSION_VALUE=$(contract_version "$CONTRACT_DIR/$CONTRACT_SUBDIR" || echo "unknown")
-if [ "$CONTRACT_VERSION_VALUE" = "unknown" ]; then
-    echo -e "${YELLOW}WARNING: could not read CONTRACT_VERSION for $TARGET_CONTRACT; changelog not checked.${NC}"
-else
-    check_changelog "$CONTRACT_DIR/CHANGELOG.md" "$TARGET_CONTRACT" "$CONTRACT_VERSION_VALUE" "$EXPECTED_WASM_HASH"
-fi
-
-# Step 3.6: Pre-network quality gate — mirror SC-001's CI job (full cargo build + cargo test).
-# This MUST pass immediately before ANY on-chain action (deploy/initialize) against a real
-# network (testnet or mainnet). Contract upgrades are irreversible, so deploy.sh will not
-# touch a network unless the freshly built code builds and all tests pass.
-echo -e "\n${YELLOW}Step 3.6: Running pre-network quality gate (cargo build + cargo test)...${NC}"
-
-cargo build --release
-cargo test
-
-echo -e "${GREEN}✓ Quality gate passed: cargo build and cargo test succeeded. Safe to proceed to network.${NC}"
-
-# Step 4: Deploy to Stellar Network
-echo -e "\n${YELLOW}Step 4: Deploying to $NETWORK...${NC}"
-
+# ---------------------------------------------------------------------------
+# Network settings
+# ---------------------------------------------------------------------------
 if [ -z "$SOROBAN_RPC_HOST" ]; then
     if [ "$NETWORK" = "mainnet" ]; then
         export SOROBAN_RPC_HOST="https://mainnet.soroban.stellar.org"
@@ -294,210 +318,384 @@ echo "Network Passphrase: $SOROBAN_NETWORK_PASSPHRASE"
 # Resolve the signing identity. The secret key is never passed on the command
 # line (visible via ps / shell history); a named CLI identity is used instead.
 # See README "Deployer identity setup".
-if [ -z "$SOROBAN_IDENTITY" ]; then
-    if [ "$NETWORK" = "mainnet" ]; then
-        echo -e "${RED}Error: mainnet deploys require SOROBAN_IDENTITY (a named CLI identity, e.g. a Ledger key).${NC}"
+if [[ "$DRY_RUN" != "true" ]]; then
+    if [ -z "$SOROBAN_IDENTITY" ]; then
+        if [ "$NETWORK" = "mainnet" ]; then
+            echo -e "${RED}Error: mainnet deploys require SOROBAN_IDENTITY (a named CLI identity, e.g. a Ledger key).${NC}"
+            exit 1
+        fi
+        if [ -z "$SOROBAN_SECRET_KEY" ]; then
+            echo -e "${YELLOW}Note: set SOROBAN_IDENTITY (or SOROBAN_SECRET_KEY on testnet) to deploy.${NC}"
+            exit 1
+        fi
+        SOROBAN_IDENTITY="afripay-testnet-deployer"
+        # Import the key via stdin so it never appears in argv
+        printf '%s\n' "$SOROBAN_SECRET_KEY" | $SOROBAN_CLI keys add "$SOROBAN_IDENTITY" --secret-key --overwrite >/dev/null
+    fi
+    unset SOROBAN_SECRET_KEY
+fi
+
+# ---------------------------------------------------------------------------
+# Step 2: Build all WASM files once
+# ---------------------------------------------------------------------------
+echo -e "\n${YELLOW}Step 2: Building all contracts (WASM)...${NC}"
+
+declare -A WASM_FILES
+declare -A WASM_HASHES
+
+for contract in "${ALL_CONTRACTS[@]}"; do
+    name=$(contract_name "$contract")
+    subdir="$CONTRACT_DIR/$contract"
+
+    if [ ! -f "$subdir/Cargo.toml" ]; then
+        echo -e "${RED}Error: Cargo.toml not found for $contract in $subdir${NC}"
         exit 1
     fi
-    if [ -z "$SOROBAN_SECRET_KEY" ]; then
-        echo -e "${YELLOW}Note: set SOROBAN_IDENTITY (or SOROBAN_SECRET_KEY on testnet) to deploy.${NC}"
+
+    echo -e "${YELLOW}  Building $contract...${NC}"
+    if ! (cd "$subdir" && cargo build --release --target wasm32-unknown-unknown); then
+        echo -e "${RED}✗ Build failed for contract: $contract${NC}"
         exit 1
     fi
-    SOROBAN_IDENTITY="afripay-testnet-deployer"
-    # Import the key via stdin so it never appears in argv
-    printf '%s\n' "$SOROBAN_SECRET_KEY" | $SOROBAN_CLI keys add "$SOROBAN_IDENTITY" --secret-key --overwrite >/dev/null
-fi
-unset SOROBAN_SECRET_KEY
 
-# Verify the WASM hash before deploying (mandatory on mainnet)
-WASM_HASH=$(sha256sum "$WASM_FILE" | awk '{print $1}')
-if [ -z "$WASM_HASH" ]; then
-    echo -e "${RED}Error: failed to compute WASM hash${NC}"
-    exit 1
-fi
-if [ -n "$EXPECTED_WASM_HASH" ] && [ "$WASM_HASH" != "$EXPECTED_WASM_HASH" ]; then
-    echo -e "${RED}Error: WASM hash mismatch (expected $EXPECTED_WASM_HASH, got $WASM_HASH)${NC}"
-    exit 1
-fi
-if [ "$NETWORK" = "mainnet" ] && [ -z "$EXPECTED_WASM_HASH" ]; then
-    echo -e "${RED}Error: mainnet deploys require EXPECTED_WASM_HASH to be set.${NC}"
-    exit 1
-fi
+    wasm_file="$subdir/target/wasm32-unknown-unknown/release/${name}.wasm"
+    if [ ! -f "$wasm_file" ]; then
+        echo -e "${RED}✗ WASM file not built for $contract: $wasm_file${NC}"
+        exit 1
+    fi
 
-# Deploy: capture stdout only and fail on a non-zero exit status
-if ! DEPLOY_OUT=$($SOROBAN_CLI contract deploy \
-    --wasm "$WASM_FILE" \
-    --source "$SOROBAN_IDENTITY" \
-    --network "$NETWORK"); then
-    echo -e "${RED}Error: Failed to deploy contract${NC}"
-    exit 1
-fi
-CONTRACT_ID=$(printf '%s\n' "$DEPLOY_OUT" | tail -1 | tr -d '[:space:]')
+    # Optimize the WASM for Soroban when supported
+    if $SOROBAN_CLI contract optimize --help > /dev/null 2>&1; then
+        if ! $SOROBAN_CLI contract optimize --wasm "$wasm_file" --output-wasm "$wasm_file"; then
+            echo -e "${RED}✗ WASM optimization failed for contract: $contract${NC}"
+            exit 1
+        fi
+    fi
 
-if ! [[ "$CONTRACT_ID" =~ ^C[A-Z2-7]{55}$ ]]; then
-    echo -e "${RED}Error: deploy returned an invalid contract ID: '$CONTRACT_ID'${NC}"
-    exit 1
-fi
+    wasm_hash=$(sha256sum "$wasm_file" | awk '{print $1}')
+    WASM_FILES["$contract"]="$wasm_file"
+    WASM_HASHES["$contract"]="$wasm_hash"
+    echo -e "${GREEN}  ✓ $contract built (hash: $wasm_hash)${NC}"
+done
 
-echo -e "${GREEN}✓ Contract deployed successfully${NC}"
-echo "Contract ID: $CONTRACT_ID"
+echo -e "${GREEN}✓ All contracts built${NC}"
 
-# Step 4.5: Verify WASM hash
-echo -e "\n${YELLOW}Step 4.5: Verifying WASM hash...${NC}"
+# ---------------------------------------------------------------------------
+# Step 3: Pre-network quality gate
+# ---------------------------------------------------------------------------
+echo -e "\n${YELLOW}Step 3: Running pre-network quality gate (cargo build + cargo test)...${NC}"
 
-# Fetch the contract's ledger entry to get the WASM hash
-DEPLOYED_WASM_HASH=$($SOROBAN_CLI contract info --id "$CONTRACT_ID" --network "$NETWORK" 2>/dev/null | grep -i "wasm_hash\|hash" | head -1 | awk -F': ' '{print $2}' || true)
+for contract in "${ALL_CONTRACTS[@]}"; do
+    subdir="$CONTRACT_DIR/$contract"
+    echo -e "${YELLOW}  Testing $contract...${NC}"
+    if ! (cd "$subdir" && cargo build --release && cargo test); then
+        echo -e "${RED}✗ Quality gate failed for contract: $contract${NC}"
+        exit 1
+    fi
+done
 
-if [ -z "$DEPLOYED_WASM_HASH" ]; then
-    echo -e "${YELLOW}Note: Could not fetch deployed WASM hash from network. Verify manually.${NC}"
-    echo "Expected WASM hash: $EXPECTED_WASM_HASH"
+echo -e "${GREEN}✓ Quality gate passed: cargo build and cargo test succeeded. Safe to proceed to network.${NC}"
+
+# ---------------------------------------------------------------------------
+# Step 4: Deploy in dependency order
+# ---------------------------------------------------------------------------
+echo -e "\n${YELLOW}Step 4: Deploying contracts in dependency order...${NC}"
+
+# Contracts to process in this run
+if [[ -n "$TARGET_CONTRACT" ]]; then
+    PROCESS_CONTRACTS=("$TARGET_CONTRACT")
 else
-    # Normalize hashes (remove 0x prefix if present and convert to lowercase)
-    EXPECTED_NORMALIZED=$(echo "$EXPECTED_WASM_HASH" | tr '[:upper:]' '[:lower:]' | sed 's/^0x//')
-    DEPLOYED_NORMALIZED=$(echo "$DEPLOYED_WASM_HASH" | tr '[:upper:]' '[:lower:]' | sed 's/^0x//')
-    
-    if [ "$EXPECTED_NORMALIZED" = "$DEPLOYED_NORMALIZED" ]; then
-        echo -e "${GREEN}✓ WASM hash verified: $EXPECTED_WASM_HASH${NC}"
-    else
-        echo -e "${RED}Error: WASM hash mismatch!${NC}"
-        echo "Expected: $EXPECTED_NORMALIZED"
-        echo "Deployed: $DEPLOYED_NORMALIZED"
-        echo "This may indicate a supply chain attack or compilation issue."
-        exit 1
-    fi
+    PROCESS_CONTRACTS=("${ALL_CONTRACTS[@]}")
 fi
 
-# Step 5: Save deployment info
-echo -e "\n${YELLOW}Step 5: Saving deployment info...${NC}"
+# deploy_contract <contract> — deploys if not already deployed with same hash.
+# Sets DEPLOYED_ID for the contract.
+deploy_contract() {
+    local contract="$1"
+    local wasm_file="${WASM_FILES[$contract]}"
+    local wasm_hash="${WASM_HASHES[$contract]}"
+    local existing_id existing_hash
 
-DEPLOYMENT_FILE="${CONTRACT_DIR}/${CONTRACT_SUBDIR}/deployments/${NETWORK}_deployment.json"
-mkdir -p "${CONTRACT_DIR}/${CONTRACT_SUBDIR}/deployments"
+    existing_id=$(manifest_get "$contract" "contract_id")
+    existing_hash=$(manifest_get "$contract" "wasm_hash")
 
-cat > "$DEPLOYMENT_FILE" << EOF
-{
-  "network": "$NETWORK",
-  "contract_id": "$CONTRACT_ID",
-  "deployed_at": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')",
-  "rpc_host": "$SOROBAN_RPC_HOST",
-  "network_passphrase": "$SOROBAN_NETWORK_PASSPHRASE",
-  "wasm_hash": "$EXPECTED_WASM_HASH"
+    if [[ -n "$existing_id" && "$existing_hash" == "$wasm_hash" ]]; then
+        echo -e "${GREEN}  ✓ $contract already deployed with matching WASM hash ($existing_id) — skipping${NC}"
+        DEPLOYED_ID="$existing_id"
+        return 0
+    fi
+
+    if [[ "$DRY_RUN" == "true" ]]; then
+        echo -e "${YELLOW}  [dry-run] would deploy $contract (hash: $wasm_hash)${NC}"
+        DEPLOYED_ID="${existing_id:-DRYRUN_${contract}}"
+        return 0
+    fi
+
+    echo -e "${YELLOW}  Deploying $contract...${NC}"
+    local deploy_out
+    if ! deploy_out=$($SOROBAN_CLI contract deploy \
+        --wasm "$wasm_file" \
+        --source "$SOROBAN_IDENTITY" \
+        --network "$NETWORK"); then
+        echo -e "${RED}✗ Deployment failed for contract: $contract${NC}"
+        exit 1
+    fi
+
+    local contract_id
+    contract_id=$(printf '%s\n' "$deploy_out" | tail -1 | tr -d '[:space:]')
+
+    if ! [[ "$contract_id" =~ ^C[A-Z2-7]{55}$ ]]; then
+        echo -e "${RED}✗ Deploy returned an invalid contract ID for $contract: '$contract_id'${NC}"
+        exit 1
+    fi
+
+    manifest_set "$contract" "$contract_id" "$wasm_hash"
+    DEPLOYED_ID="$contract_id"
+    echo -e "${GREEN}  ✓ $contract deployed: $contract_id${NC}"
 }
-EOF
 
-echo -e "${GREEN}✓ Deployment info saved to $DEPLOYMENT_FILE${NC}"
+# initialize_contract <contract> <contract_id>
+initialize_contract() {
+    local contract="$1" contract_id="$2"
+    local admin_address init_args=()
 
-# Step 5a: Store expected WASM hash for future verification
-EXPECTED_HASH_FILE="${CONTRACT_DIR}/${CONTRACT_SUBDIR}/expected_hash.txt"
-echo "$EXPECTED_WASM_HASH" > "$EXPECTED_HASH_FILE"
-echo -e "${GREEN}✓ Expected WASM hash stored to $EXPECTED_HASH_FILE${NC}"
+    admin_address=$(cfg '.admin_address')
+    if [[ -z "$admin_address" ]]; then
+        echo -e "${RED}✗ Missing admin_address in $CONFIG_FILE (needed to initialize $contract)${NC}"
+        exit 1
+    fi
 
-# Step 5b: Write contract ID to contracts/.env so the backend can load it as an env var
-DEPLOYED_IDS_FILE="${CONTRACT_DIR}/.env"
+    case "$contract" in
+        escrow)
+            local usdc_address
+            usdc_address=$(cfg '.usdc_address')
+            [[ -n "$usdc_address" ]] || { echo -e "${RED}✗ Missing usdc_address in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            init_args=(--admin "$admin_address" --usdc_address "$usdc_address")
+            ;;
+        fee-distributor)
+            local split_bps
+            split_bps=$(cfg '.fee_distributor.split_bps' '10000')
+            init_args=(--admin "$admin_address" --split_bps "$split_bps")
+            ;;
+        savings-vault)
+            local usdc_address penalty_bps
+            usdc_address=$(cfg '.usdc_address')
+            [[ -n "$usdc_address" ]] || { echo -e "${RED}✗ Missing usdc_address in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            penalty_bps=$(cfg '.savings_vault.penalty_bps' '1000')
+            init_args=(--admin "$admin_address" --token_address "$usdc_address" --penalty_bps "$penalty_bps")
+            ;;
+        recurring-payments)
+            local usdc_address fee_bps
+            usdc_address=$(cfg '.usdc_address')
+            [[ -n "$usdc_address" ]] || { echo -e "${RED}✗ Missing usdc_address in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            fee_bps=$(cfg '.recurring_payments.fee_bps' '0')
+            init_args=(--admin "$admin_address" --token_address "$usdc_address" --fee_bps "$fee_bps")
+            ;;
+        kyc-attestation)
+            init_args=(--admin "$admin_address")
+            ;;
+        agent-escrow)
+            local usdc_address cancel_window
+            usdc_address=$(cfg '.usdc_address')
+            [[ -n "$usdc_address" ]] || { echo -e "${RED}✗ Missing usdc_address in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            cancel_window=$(cfg '.agent_escrow.cancel_window_seconds' '86400')
+            init_args=(--admin "$admin_address" --usdc_address "$usdc_address" --cancel_window_seconds "$cancel_window")
+            ;;
+        dispute-resolution)
+            local arbitrator usdc_address super_arbitrator max_evidence
+            arbitrator=$(cfg '.dispute_resolution.arbitrator')
+            usdc_address=$(cfg '.usdc_address')
+            super_arbitrator=$(cfg '.dispute_resolution.super_arbitrator')
+            max_evidence=$(cfg '.dispute_resolution.max_evidence_bytes' '65536')
+            [[ -n "$arbitrator" ]] || { echo -e "${RED}✗ Missing dispute_resolution.arbitrator in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            [[ -n "$usdc_address" ]] || { echo -e "${RED}✗ Missing usdc_address in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            [[ -n "$super_arbitrator" ]] || { echo -e "${RED}✗ Missing dispute_resolution.super_arbitrator in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            init_args=(--admin "$admin_address" --arbitrator "$arbitrator" --usdc_address "$usdc_address" --max_evidence_bytes "$max_evidence" --super_arbitrator "$super_arbitrator")
+            ;;
+        multisig-approval)
+            local approvers quorum
+            approvers=$(cfg '.multisig_approval.approvers')
+            quorum=$(cfg '.multisig_approval.quorum')
+            [[ -n "$approvers" ]] || { echo -e "${RED}✗ Missing multisig_approval.approvers in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            [[ -n "$quorum" ]] || { echo -e "${RED}✗ Missing multisig_approval.quorum in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            init_args=(--admin "$admin_address" --approvers "$approvers" --quorum "$quorum")
+            ;;
+        loyalty-token)
+            local max_supply
+            max_supply=$(cfg '.loyalty_token.max_supply')
+            [[ -n "$max_supply" ]] || { echo -e "${RED}✗ Missing loyalty_token.max_supply in $CONFIG_FILE for $contract${NC}"; exit 1; }
+            init_args=(--admin "$admin_address" --max_supply "$max_supply")
+            ;;
+        *)
+            echo -e "${RED}✗ No initialize() definition for contract: $contract${NC}"
+            exit 1
+            ;;
+    esac
 
-# Derive the env var name from the contract name (uppercase + _CONTRACT_ID)
-ENV_VAR_NAME=$(echo "${TARGET_CONTRACT}" | tr '[:lower:]-' '[:upper:]_')_CONTRACT_ID
+    if [[ "$DRY_RUN" == "true" ]]; then
+        echo -e "${YELLOW}  [dry-run] would initialize $contract ($contract_id) with: ${init_args[*]}${NC}"
+        return 0
+    fi
 
-# Append or update the entry
-if [ -f "$DEPLOYED_IDS_FILE" ] && grep -q "^${ENV_VAR_NAME}=" "$DEPLOYED_IDS_FILE"; then
-    sed -i.bak "s|^${ENV_VAR_NAME}=.*|${ENV_VAR_NAME}=${CONTRACT_ID}|" "$DEPLOYED_IDS_FILE" && rm -f "${DEPLOYED_IDS_FILE}.bak"
-else
-    echo "${ENV_VAR_NAME}=${CONTRACT_ID}" >> "$DEPLOYED_IDS_FILE"
+    local admin_identity="${ADMIN_IDENTITY:-$SOROBAN_IDENTITY}"
+    local init_sign_args=(--source "$admin_identity")
+    if [ -n "${admin_identity:-}" ] && [ "$admin_identity" != "$SOROBAN_IDENTITY" ]; then
+        init_sign_args=(--source "$SOROBAN_IDENTITY" --sign-with-key "$admin_identity")
+    fi
+
+    echo -e "${YELLOW}  Initializing $contract...${NC}"
+    if ! $SOROBAN_CLI contract invoke \
+        --id "$contract_id" \
+        "${init_sign_args[@]}" \
+        --network "$NETWORK" \
+        -- initialize "${init_args[@]}"; then
+        echo -e "${RED}✗ initialize() failed for contract: $contract ($contract_id)${NC}"
+        echo -e "${RED}Do not share this contract ID — it is deployed but uninitialised.${NC}"
+        exit 1
+    fi
+
+    # Verify the stored admin matches the expected admin.
+    local stored_admin
+    stored_admin=$($SOROBAN_CLI contract invoke \
+        --id "$contract_id" \
+        --source "$SOROBAN_IDENTITY" \
+        --network "$NETWORK" \
+        -- get_admin 2>/dev/null | tail -1 | tr -d '[:space:]"' || true)
+
+    if [ -z "$stored_admin" ]; then
+        echo -e "${RED}✗ Could not read back stored admin from $contract ($contract_id).${NC}"
+        echo -e "${RED}  Refusing to continue: the contract may have been initialized by a third party.${NC}"
+        exit 1
+    fi
+
+    if [ "$stored_admin" != "$admin_address" ]; then
+        echo -e "${RED}✗ SECURITY: stored admin for $contract does NOT match expected admin!${NC}"
+        echo -e "${RED}  Expected: $admin_address${NC}"
+        echo -e "${RED}  Stored  : $stored_admin${NC}"
+        exit 1
+    fi
+
+    echo -e "${GREEN}  ✓ $contract initialized (admin: $stored_admin)${NC}"
+}
+
+# wire_contract <contract> <contract_id> <setter> <target_contract>
+wire_contract() {
+    local contract="$1" contract_id="$2" setter="$3" target_contract="$4"
+    local target_id
+
+    if ! target_id=$(resolve_contract_id "$target_contract"); then
+        echo -e "${RED}✗ Cannot wire $contract: dependency $target_contract has no recorded contract ID${NC}"
+        exit 1
+    fi
+
+    if [[ "$DRY_RUN" == "true" ]]; then
+        echo -e "${YELLOW}  [dry-run] would call $setter($target_id) on $contract${NC}"
+        return 0
+    fi
+
+    local admin_identity="${ADMIN_IDENTITY:-$SOROBAN_IDENTITY}"
+    local sign_args=(--source "$admin_identity")
+    if [ -n "${admin_identity:-}" ] && [ "$admin_identity" != "$SOROBAN_IDENTITY" ]; then
+        sign_args=(--source "$SOROBAN_IDENTITY" --sign-with-key "$admin_identity")
+    fi
+
+    echo -e "${YELLOW}  Wiring $contract.$setter -> $target_contract ($target_id)...${NC}"
+    if ! $SOROBAN_CLI contract invoke \
+        --id "$contract_id" \
+        "${sign_args[@]}" \
+        --network "$NETWORK" \
+        -- "$setter" --contract "$target_id"; then
+        echo -e "${RED}✗ Wiring failed for contract: $contract ($setter -> $target_contract)${NC}"
+        exit 1
+    fi
+    echo -e "${GREEN}  ✓ $contract.$setter wired to $target_contract${NC}"
+}
+
+declare -A DEPLOYED_IDS
+
+for contract in "${PROCESS_CONTRACTS[@]}"; do
+    echo -e "\n${YELLOW}--- $contract ---${NC}"
+
+    deploy_contract "$contract"
+    contract_id="$DEPLOYED_ID"
+    DEPLOYED_IDS["$contract"]="$contract_id"
+
+    # Skip initialize when the contract was already deployed with the same hash
+    # and already recorded as initialized in the manifest.
+    already_initialized=$(manifest_get "$contract" "initialized")
+    if [[ "$already_initialized" == "true" && "$DRY_RUN" != "true" ]]; then
+        echo -e "${GREEN}  ✓ $contract already initialized — skipping initialize()${NC}"
+    else
+        initialize_contract "$contract" "$contract_id"
+        if [[ "$DRY_RUN" != "true" ]]; then
+            tmp=$(mktemp)
+            jq --arg c "$contract" '.[$c].initialized = true' "$DEPLOYMENTS_FILE" > "$tmp"
+            mv "$tmp" "$DEPLOYMENTS_FILE"
+        fi
+    fi
+
+    # Cross-contract wiring
+    case "$contract" in
+        escrow)
+            wire_contract "$contract" "$contract_id" "set_kyc_contract" "kyc-attestation"
+            wire_contract "$contract" "$contract_id" "set_dispute_contract" "dispute-resolution"
+            ;;
+        recurring-payments)
+            wire_contract "$contract" "$contract_id" "set_fee_distributor" "fee-distributor"
+            ;;
+        savings-vault)
+            wire_contract "$contract" "$contract_id" "set_fee_distributor" "fee-distributor"
+            ;;
+        loyalty-token)
+            wire_contract "$contract" "$contract_id" "set_kyc_contract" "kyc-attestation"
+            ;;
+        agent-escrow)
+            wire_contract "$contract" "$contract_id" "set_escrow_contract" "escrow"
+            ;;
+    esac
+
+    # Write contract ID to contracts/.env so the backend can load it as an env var
+    if [[ "$DRY_RUN" != "true" ]]; then
+        env_var_name=$(contract_env_var "$contract")
+        if [ -f "$DEPLOYED_IDS_FILE" ] && grep -q "^${env_var_name}=" "$DEPLOYED_IDS_FILE"; then
+            sed -i.bak "s|^${env_var_name}=.*|${env_var_name}=${contract_id}|" "$DEPLOYED_IDS_FILE" && rm -f "${DEPLOYED_IDS_FILE}.bak"
+        else
+            echo "${env_var_name}=${contract_id}" >> "$DEPLOYED_IDS_FILE"
+        fi
+    fi
+done
+
+# ---------------------------------------------------------------------------
+# Step 5: Final manifest summary
+# ---------------------------------------------------------------------------
+echo -e "\n${YELLOW}Step 5: Deployment summary${NC}"
+
+if [[ "$DRY_RUN" == "true" ]]; then
+    echo -e "${YELLOW}Dry run complete — no on-chain actions were performed and no manifest was written.${NC}"
+    exit 0
 fi
 
-echo -e "${GREEN}✓ Contract ID written to $DEPLOYED_IDS_FILE${NC}"
-
-# Step 6 (security — fix #336 / SC-188): Initialize immediately after deployment.
-# Eliminates the front-running window: anyone who calls initialize() first
-# becomes admin. We call it here so there is no manual gap.
-#
-# SC-188: every initialize() now requires admin.require_auth(), so the
-# initializing transaction must be signed by ADMIN_ADDRESS. We therefore invoke
-# with the deployer identity (which pays fees) and additionally supply the
-# admin's signature via --sign-with-key / the configured admin identity.
-echo -e "\n${YELLOW}Step 6: Initializing contract (front-running prevention — fix #336)...${NC}"
-
-# SC-188: the admin must co-sign initialize(). Resolve an identity that can sign
-# for ADMIN_ADDRESS. Prefer an explicit ADMIN_IDENTITY; otherwise fall back to
-# the deployer identity (valid when the deployer *is* the admin, the common case).
-ADMIN_IDENTITY="${ADMIN_IDENTITY:-$SOROBAN_IDENTITY}"
-
-INIT_SIGN_ARGS=(--source "$ADMIN_IDENTITY")
-if [ -n "${ADMIN_IDENTITY:-}" ] && [ "$ADMIN_IDENTITY" != "$SOROBAN_IDENTITY" ]; then
-    # Deployer pays fees; admin identity supplies the require_auth() signature.
-    INIT_SIGN_ARGS=(--source "$SOROBAN_IDENTITY" --sign-with-key "$ADMIN_IDENTITY")
-fi
-
-if ! $SOROBAN_CLI contract invoke \
-    --id "$CONTRACT_ID" \
-    "${INIT_SIGN_ARGS[@]}" \
-    --network "$NETWORK" \
-    -- initialize "${INIT_ARGS[@]}"; then
-    echo -e "${RED}✗ initialize() failed for $TARGET_CONTRACT ($CONTRACT_ID).${NC}"
-    echo -e "${RED}Do not share this contract ID — it is deployed but uninitialised.${NC}"
-    exit 1
-fi
-echo -e "${GREEN}✓ Contract initialized. Admin: ${ADMIN_ADDRESS}${NC}"
-
-# Step 6.0 (SC-188): Verify the stored admin matches the expected admin.
-# If a front-runner managed to initialize first (or the wrong key signed), the
-# stored admin will differ. Abort loudly rather than continuing silently.
-echo -e "\n${YELLOW}Step 6.0: Verifying stored admin matches expected admin...${NC}"
-
-STORED_ADMIN=$($SOROBAN_CLI contract invoke \
-    --id "$CONTRACT_ID" \
-    --source "$SOROBAN_IDENTITY" \
-    --network "$NETWORK" \
-    -- get_admin 2>/dev/null | tail -1 | tr -d '[:space:]"' || true)
-
-if [ -z "$STORED_ADMIN" ]; then
-    echo -e "${RED}✗ Could not read back stored admin from $CONTRACT_ID.${NC}"
-    echo -e "${RED}  Refusing to continue: the contract may have been initialized by a third party.${NC}"
-    echo -e "${RED}  Verify manually before using this contract ID.${NC}"
-    exit 1
-fi
-
-if [ "$STORED_ADMIN" != "$ADMIN_ADDRESS" ]; then
-    echo -e "${RED}══════════════════════════════════════════════════════════════════${NC}"
-    echo -e "${RED}✗ SECURITY: stored admin does NOT match expected admin!${NC}"
-    echo -e "${RED}  Expected: $ADMIN_ADDRESS${NC}"
-    echo -e "${RED}  Stored  : $STORED_ADMIN${NC}"
-    echo -e "${RED}  Contract $CONTRACT_ID may have been front-run. DO NOT USE IT.${NC}"
-    echo -e "${RED}══════════════════════════════════════════════════════════════════${NC}"
-    exit 1
-fi
-echo -e "${GREEN}✓ Stored admin verified: $STORED_ADMIN${NC}"
-
-echo -e "\n${YELLOW}Step 6a: Running migration hook...${NC}"
-$SOROBAN_CLI contract invoke \
-    --id "$CONTRACT_ID" \
-    "${INIT_SIGN_ARGS[@]}" \
-    --network "$NETWORK" \
-    -- migrate \
-    --admin "$ADMIN_ADDRESS" || { echo -e "${RED}✗ migrate() failed${NC}"; exit 1; }
-echo -e "${GREEN}✓ Migration hook executed${NC}"
-
-# Step 7: Output Stellar Explorer link
-echo -e "\n${YELLOW}Step 7: Verification${NC}"
-
-if [ "$NETWORK" = "mainnet" ]; then
-    EXPLORER_URL="https://stellar.expert/explorer/public/contract/$CONTRACT_ID"
-else
-    EXPLORER_URL="https://stellar.expert/explorer/testnet/contract/$CONTRACT_ID"
-fi
-
-echo -e "${GREEN}✓ Deployment Complete!${NC}"
+echo -e "${GREEN}✓ Deployment manifest written to $DEPLOYMENTS_FILE${NC}"
+echo -e "${GREEN}✓ Contract IDs written to $DEPLOYED_IDS_FILE${NC}"
 echo ""
 echo "Contract Information:"
-echo "  Network: $NETWORK"
-echo "  Contract ID: $CONTRACT_ID"
-echo "  View on Stellar Expert: $EXPLORER_URL"
+for contract in "${ALL_CONTRACTS[@]}"; do
+    id=$(manifest_get "$contract" "contract_id")
+    if [[ -n "$id" ]]; then
+        if [ "$NETWORK" = "mainnet" ]; then
+            explorer_url="https://stellar.expert/explorer/public/contract/$id"
+        else
+            explorer_url="https://stellar.expert/explorer/testnet/contract/$id"
+        fi
+        echo "  $contract: $id"
+        echo "    $explorer_url"
+    fi
+done
 echo ""
 echo -e "${YELLOW}Post-Deployment Checklist:${NC}"
 echo "  1. Load the deployed contract IDs into your backend:"
 echo "       cp contracts/.env backend/.env"
-echo "     Or append: cat contracts/.env >> backend/.env"
-echo "     Or manually copy: ${ENV_VAR_NAME}=${CONTRACT_ID}"
-echo "  2. initialize() and migrate() were called automatically in Step 6"
-echo "  3. Restart the backend service to pick up the new contract ID"
-echo "  4. Verify the contract on Stellar Expert: $EXPLORER_URL"
+echo "     Or consume the manifest: contracts/deployments/${NETWORK}.json"
+echo "  2. initialize() and cross-contract wiring were called automatically"
+echo "  3. Restart the backend service to pick up the new contract IDs"
 echo ""

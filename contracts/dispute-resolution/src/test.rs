@@ -131,6 +131,35 @@ fn test_dispute_readable_after_ttl_advance() {
     assert_eq!(d.status, DisputeStatus::Open);
 }
 
+#[test]
+fn test_dispute_record_survives_past_original_ttl_after_bumps() {
+    let (env, client, _, _, usdc_id, _) = setup();
+    let amount = 500_0000000i128;
+    let (sender, recipient, id) = open(&env, &client, &usdc_id, amount);
+
+    // The dispute record is written with an extended TTL on `open_dispute`.
+    // Advance the ledger sequence in steps that each stay inside the
+    // extended window, touching the record (read + write) so the TTL is
+    // bumped again, and confirm the record is still readable at the end.
+    let step = 500_000u32;
+    for _ in 0..4 {
+        env.ledger().set_sequence_number(env.ledger().sequence() + step);
+        let d = client.get_dispute(&id);
+        assert_eq!(d.sender, sender);
+        assert_eq!(d.recipient, recipient);
+        assert_eq!(d.amount, amount);
+        assert_eq!(d.status, DisputeStatus::Open);
+    }
+
+    // Total sequence advance (2_000_000) is well past the original TTL, yet
+    // the record is still live because each touch extended it.
+    let d = client.get_dispute(&id);
+    assert_eq!(d.sender, sender);
+    assert_eq!(d.recipient, recipient);
+    assert_eq!(d.amount, amount);
+    assert_eq!(d.status, DisputeStatus::Open);
+}
+
 // ── open_dispute ──────────────────────────────────────────────────────────────
 
 #[test]

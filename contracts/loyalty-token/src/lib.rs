@@ -290,6 +290,26 @@ impl LoyaltyTokenContract {
         );
     }
 
+    /// Extend the TTL of a holder's balance record. Anyone may call this to
+    /// keep a long-lived balance alive without touching it.
+    pub fn extend_ttl(env: Env, account: Address) {
+        Self::bump_instance(&env);
+        let key = DataKey::Balance(account);
+        if env.storage().persistent().has(&key) {
+            Self::bump_persistent(&env, &key);
+        }
+    }
+
+    /// Extend the TTL of an allowance record. Anyone may call this to keep a
+    /// long-lived allowance alive without touching it.
+    pub fn extend_allowance_ttl(env: Env, from: Address, spender: Address) {
+        Self::bump_instance(&env);
+        let key = DataKey::Allowance(from, spender);
+        if env.storage().persistent().has(&key) {
+            Self::bump_persistent(&env, &key);
+        }
+    }
+
     /// Return the configuration of tier `index`.
     pub fn get_tier(env: Env, index: u32) -> Tier {
         Self::bump_instance(&env);
@@ -887,7 +907,12 @@ impl LoyaltyTokenContract {
     /// Number of contiguous tiers configured from index 0.
     fn tier_count(env: &Env) -> u32 {
         let mut i = 0u32;
-        while i < MAX_TIERS && env.storage().persistent().has(&DataKey::Tier(i)) {
+        while i < MAX_TIERS {
+            let key = DataKey::Tier(i);
+            if !env.storage().persistent().has(&key) {
+                break;
+            }
+            Self::bump_persistent(env, &key);
             i += 1;
         }
         i

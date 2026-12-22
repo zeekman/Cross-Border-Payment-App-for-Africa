@@ -8,6 +8,7 @@ import { useVisibleInterval } from '../hooks/useVisibleInterval';
 import { useDataSaver } from '../context/DataSaverContext';
 import toast from 'react-hot-toast';
 import { apiErrorMessage } from '../utils/apiError';
+import { useFormatters } from '../hooks/useFormatters';
 
 const REFRESH_INTERVAL = 15; // seconds
 const HIGH_IMPACT_PCT = 2;
@@ -66,6 +67,7 @@ function getSavedSlippage() {
 export default function Swap() {
   const { requestStepUp, stepUpModal } = useStepUp();
   const { t } = useTranslation();
+  const { formatCrypto, formatNumber } = useFormatters();
   const [sellAsset, setSellAsset] = useState('XLM');
   const [buyAsset, setBuyAsset] = useState('USDC');
   const [sellAmount, setSellAmount] = useState('');
@@ -251,7 +253,7 @@ export default function Swap() {
       <div className="bg-primary-500/10 border border-primary-500/20 rounded-xl px-4 py-2.5 flex items-center justify-between text-sm">
         <span className="text-gray-500 dark:text-gray-400">
           {quote?.midPrice
-            ? `1 ${sellAsset} ≈ ${(1 / quote.midPrice).toFixed(6)} ${buyAsset}`
+            ? `1 ${sellAsset} ≈ ${formatCrypto(1 / quote.midPrice, buyAsset)}`
             : t('swap.dex_rate')}
         </span>
         <div className="relative" ref={slippagePopoverRef}>
@@ -357,7 +359,7 @@ export default function Swap() {
           <label className="text-xs text-gray-500 dark:text-gray-400">You receive</label>
           <div className="flex items-center gap-2 mt-1">
             <span className="flex-1 text-2xl font-semibold text-gray-900 dark:text-white">
-              {quoteLoading ? '…' : quote?.estimatedReceived || '0.00'}
+              {quoteLoading ? '…' : quote?.estimatedReceived ? formatCrypto(quote.estimatedReceived, buyAsset) : formatCrypto('0', buyAsset)}
             </span>
             <select
               value={buyAsset}
@@ -377,13 +379,13 @@ export default function Swap() {
             <div className="flex justify-between text-gray-500 dark:text-gray-400">
               <span>Minimum received</span>
               <span className="font-medium text-gray-900 dark:text-white">
-                {minReceived ? `${minReceived} ${buyAsset}` : '—'}
+                {minReceived ? formatCrypto(minReceived, buyAsset) : '—'}
               </span>
             </div>
             <div className="flex justify-between text-gray-500 dark:text-gray-400">
               <span>Price impact</span>
               <span className={`font-medium ${highImpact ? 'text-amber-500' : 'text-gray-900 dark:text-white'}`}>
-                {quote.priceImpactPct.toFixed(2)}%
+                {formatNumber(quote.priceImpactPct, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%
               </span>
             </div>
             <div className="flex justify-between text-gray-500 dark:text-gray-400">
@@ -406,7 +408,7 @@ export default function Swap() {
         {highImpact && (
           <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
             <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-            <span>High price impact ({quote.priceImpactPct.toFixed(2)}%). You may receive significantly less than estimated.</span>
+            <span>High price impact ({formatNumber(quote.priceImpactPct, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%). You may receive significantly less than estimated.</span>
           </div>
         )}
 
@@ -433,7 +435,7 @@ export default function Swap() {
             <div className="flex justify-between text-gray-500 dark:text-gray-400">
               <span>Minimum enforced</span>
               <span className="font-medium text-gray-900 dark:text-white">
-                {enforcedMin} {buyAsset}
+                {formatCrypto(enforcedMin, buyAsset)}
               </span>
             </div>
           )}

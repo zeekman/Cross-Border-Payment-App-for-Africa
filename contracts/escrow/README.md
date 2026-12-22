@@ -743,6 +743,37 @@ struct Escrow {
 
 Completed or cancelled escrows are eligible for cleanup after a configurable retention period. The admin can set the retention TTL via `set_retention_period`. Once the escrow's `updated_at` timestamp is older than the retention threshold, anyone can reclaim its storage with the permissionless `cleanup_escrow`, obviating the need for a manual admin (or automated job under the admin's key) sweep.
 
+### Storage & TTL
+
+Soroban persistent entries expire unless their TTL is extended. Every persistent write in this
+contract is followed by an `extend_ttl` call so live records are never archived while they are
+still needed. The table below lists each key, its storage type, and its TTL policy.
+
+| Key | Storage type | TTL policy |
+| --- | --- | --- |
+| `DataKey::Admin` | Instance | Bumped on every entry point via `bump_instance` (threshold `INSTANCE_TTL_THRESHOLD`, extend-to `INSTANCE_TTL_EXTEND_TO`). |
+| `DataKey::UsdcAddress` | Instance | Bumped on every entry point via `bump_instance`. |
+| `DataKey::EscrowCounter` | Instance | Bumped on every entry point via `bump_instance`; also extended on each `create_escrow` write. |
+| `DataKey::AccumulatedFees` | Instance | Bumped on every entry point via `bump_instance`; extended on every fee-accruing write. |
+| `DataKey::RetentionPeriodSecs` | Instance | Bumped on every entry point via `bump_instance`. |
+| `DataKey::DisputeContractAddress` | Instance | Bumped on every entry point via `bump_instance`. |
+| `DataKey::ContractVersion` | Instance | Bumped on every entry point via `bump_instance`. |
+| `DataKey::PlatformFeeBps` | Instance | Bumped on every entry point via `bump_instance`. |
+| `DataKey::Escrow(u64)` | Persistent | Extended on every write (`create_escrow`, `deposit`, `confirm_delivery`, `partial_release`, `release_escrow`, `cancel_escrow`, `dispute_escrow`, `close_disputed_escrow`) and on reads in `get_escrow` (threshold `PERSISTENT_TTL_THRESHOLD`, extend-to `PERSISTENT_TTL_EXTEND_TO`). |
+| `DataKey::EscrowDispute(u64)` | Persistent | Extended when written by `dispute_escrow` and when read by `get_escrow_dispute`; removed by `cleanup_escrow`. |
+| `DataKey::EscrowDisputeWinner(u64)` | Persistent | Extended when written by `close_disputed_escrow` and when read by `get_escrow_dispute_winner`; removed by `cleanup_escrow`. |
+
+Notes:
+
+- `PERSISTENT_TTL_THRESHOLD` / `PERSISTENT_TTL_EXTEND_TO` are chosen so that an escrow awaiting
+  payout or in dispute survives well past `DEFAULT_EXPIRY_SECS` (30 days) and the maximum
+  retention period, provided the record is touched (any state-changing call, `get_escrow`, or the
+  permissionless `extend_ttl` helper) at least once per threshold window.
+- `extend_ttl(env, escrow_id)` is permissionless and can be called by anyone (keepers, indexers,
+  the sender, the agent) to keep an escrow record alive without changing its state.
+- `cleanup_escrow` is the only path that intentionally removes persistent escrow records; it
+  requires the retention period to have elapsed.
+
 ### `EscrowStatus` enum
 
 ```rust

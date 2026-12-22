@@ -49,6 +49,13 @@ const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
  *                 description: Must be at least 1 minute in the future and within 1 year
  *               memo:
  *                 type: string
+ *               mode:
+ *                 type: string
+ *                 enum: [offchain, onchain]
+ *                 default: offchain
+ *                 description: >
+ *                   onchain schedules are executed by the recurring-payments contract (USDC, daily or weekly,
+ *                   execute_at one interval from now). Requires RECURRING_ONCHAIN_ENABLED=true.
  *     responses:
  *       200:
  *         description: Scheduled payment created
@@ -73,6 +80,9 @@ router.post(
     body('frequency')
       .notEmpty().withMessage('frequency is required')
       .isIn(['daily', 'weekly', 'monthly']).withMessage('Frequency must be daily, weekly, or monthly'),
+    body('mode')
+      .optional()
+      .isIn(['offchain', 'onchain']).withMessage('mode must be offchain or onchain'),
     body('execute_at')
       .notEmpty().withMessage('execute_at is required')
       .isISO8601().withMessage('execute_at must be a valid ISO 8601 timestamp')

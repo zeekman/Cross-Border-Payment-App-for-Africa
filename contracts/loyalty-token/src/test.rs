@@ -650,6 +650,30 @@ fn test_balances_remain_readable_after_ttl_advance() {
     assert_eq!(client.max_supply(), DEFAULT_MAX_SUPPLY);
 }
 
+#[test]
+fn test_balance_and_allowance_survive_past_original_ttl_after_bumps() {
+    let (env, client, admin) = setup();
+    let owner = Address::generate(&env);
+    let spender = Address::generate(&env);
+    client.mint(&admin, &owner, &100);
+    client.approve(&owner, &spender, &50, &FAR_FUTURE);
+
+    // Advance past the original persistent-entry TTL, then touch the records so
+    // their TTL is extended again.
+    env.ledger().with_mut(|l| l.sequence_number = BASE_LEDGER + 10_000_000);
+    client.mint(&admin, &owner, &10);
+    assert_eq!(client.balance(&owner), 110);
+
+    // Advance again past the TTL that the previous bump would have granted.
+    env.ledger().with_mut(|l| l.sequence_number = BASE_LEDGER + 20_000_000);
+    client.increase_allowance(&owner, &spender, &5, &FAR_FUTURE);
+
+    // Both the balance and allowance records must still be readable.
+    assert_eq!(client.balance(&owner), 110);
+    assert_eq!(client.allowance(&owner, &spender), 55);
+    assert_eq!(client.total_supply(), 110);
+}
+
 // ── balance of unknown account ────────────────────────────────────────────────
 
 #[test]
