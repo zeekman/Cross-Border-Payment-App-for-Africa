@@ -3,7 +3,6 @@
 const { v4: uuidv4 } = require('uuid');
 const db = require('../db');
 const { mintPoints } = require('./loyaltyToken');
-const { sendPushToUser } = require('../controllers/notificationController');
 const { detectReferralAbuse } = require('./referralAbuseGuard');
 const logger = require('../utils/logger');
 
@@ -162,13 +161,10 @@ async function creditReferralReward(refereeUserId, paymentId) {
 // 5. Notify referrer (fire-and-forget)
    const message = `${referee_email} just made their first payment using your referral link! You've earned ${REFERRAL_REWARD_TOKENS} loyalty points.`;
 
-   const { persistAndBroadcast } = require('../services/notificationInbox');
-   persistAndBroadcast(referrer_id, 'referral_reward_earned', 'Referral reward earned! 🎉',
-     message, { points: REFERRAL_REWARD_TOKENS }
-   ).catch(() => {});
-   sendPushToUser(referrer_id, {
-     title: 'Referral reward earned! 🎉',
-     body: message,
+   const { notify } = require('./notify');
+   notify(referrer_id, 'payment_received', {
+     inbox: { type: 'referral_reward_earned', title: 'Referral reward earned! 🎉', body: message, data: { points: REFERRAL_REWARD_TOKENS } },
+     push: { title: 'Referral reward earned! 🎉', body: message },
    }).catch(() => {});
  }
 

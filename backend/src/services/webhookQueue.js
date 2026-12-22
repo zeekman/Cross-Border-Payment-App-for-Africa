@@ -159,24 +159,24 @@ async function processWebhookJob(job) {
 }
 
 async function notifyOwner(userId, type, title, body, data) {
+  const { notify } = require('./notify');
   try {
-    const { persistAndBroadcast } = require('./notificationInbox');
-    await persistAndBroadcast(userId, type, title, body, data);
-  } catch (err) {
-    logger.warn('Failed to create webhook notification', { userId, type, error: err.message });
-  }
-  try {
-    const { rows } = await db.query(`SELECT email FROM users WHERE id = $1`, [userId]);
-    if (!rows[0]?.email) return;
-    const { enqueueEmail, escapeHtml } = require('./email');
-    await enqueueEmail({
-      to: rows[0].email,
-      subject: title,
-      html: `<p>${escapeHtml(body)}</p>`,
-      text: body,
+    await notify(userId, 'system_update', {
+      inbox: { type, title, body, data },
+      email: async () => {
+        const { rows } = await db.query(`SELECT email FROM users WHERE id = $1`, [userId]);
+        if (!rows[0]?.email) return;
+        const { enqueueEmail, escapeHtml } = require('./email');
+        await enqueueEmail({
+          to: rows[0].email,
+          subject: title,
+          html: `<p>${escapeHtml(body)}</p>`,
+          text: body,
+        });
+      },
     });
   } catch (err) {
-    logger.warn('Failed to email webhook notification', { userId, type, error: err.message });
+    logger.warn('Failed to notify webhook owner', { userId, type, error: err.message });
   }
 }
 

@@ -3,7 +3,7 @@ const path = require('path');
 const db = require('../db');
 const audit = require('../services/audit');
 const logger = require('../utils/logger');
-const { persistAndBroadcast } = require('../services/notificationInbox');
+const { notify } = require('../services/notify');
 const { enqueueEmail, escapeHtml } = require('../services/email');
 const { parsePagination, buildKeysetWhere, formatPage } = require('../utils/pagination');
 
@@ -204,15 +204,19 @@ async function findOwnTicket(ticketId, userId) {
 
 async function notifyUser(ticket, title, body) {
   try {
-    await persistAndBroadcast(ticket.user_id, 'support_ticket', title, body, { ticket_id: ticket.id });
-    const { rows } = await db.query('SELECT email FROM users WHERE id = $1', [ticket.user_id]);
-    if (rows[0] && rows[0].email) {
-      await enqueueEmail({
-        to: rows[0].email,
-        subject: `[Support #${ticket.id}] ${title}`,
-        html: `<p>${escapeHtml(body)}</p><p>Ticket #${ticket.id}</p>`,
-      });
-    }
+    await notify(ticket.user_id, 'dispute_update', {
+      inbox: { type: 'support_ticket', title, body, data: { ticket_id: ticket.id } },
+      email: async () => {
+        const { rows } = await db.query('SELECT email FROM users WHERE id = $1', [ticket.user_id]);
+        if (rows[0] && rows[0].email) {
+          await enqueueEmail({
+            to: rows[0].email,
+            subject: `[Support #${ticket.id}] ${title}`,
+            html: `<p>${escapeHtml(body)}</p><p>Ticket #${ticket.id}</p>`,
+          });
+        }
+      },
+    });
   } catch (err) {
     logger.warn('Failed to notify user about support ticket update', {
       error: err.message,

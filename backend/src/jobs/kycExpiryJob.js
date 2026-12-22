@@ -1,4 +1,5 @@
 const db = require('../db');
+const { notify } = require('../services/notify');
 const { sendKycExpiryReminderEmail } = require('../services/email');
 const { revokeKyc, getAdminPublicKey } = require('../services/kycAttestation');
 const { notifyOps } = require('../utils/alerting');
@@ -68,11 +69,13 @@ async function checkKycDocumentExpiry() {
       if (reminders[String(days)] === today) continue; // already sent today
 
       try {
-        await sendKycExpiryReminderEmail(
-          user.email,
-          user.full_name || user.email,
-          days,
-        );
+        await notify(user.id, 'kyc_status_changed', {
+          email: () => sendKycExpiryReminderEmail(
+            user.email,
+            user.full_name || user.email,
+            days,
+          ),
+        });
 
         await db.query(
           `UPDATE users
