@@ -72,6 +72,22 @@ const afripayHorizonDuration = new client.Histogram({
   registers: [registry],
 });
 
+const outboxLagSeconds = new client.Gauge({
+  name: 'afripay_outbox_lag_seconds',
+  help: 'Age in seconds of the oldest undispatched outbox event',
+  registers: [registry],
+});
+
+const outboxPendingEvents = new client.Gauge({
+  name: 'afripay_outbox_pending_events',
+  help: 'Number of outbox events awaiting dispatch',
+  registers: [registry],
+});
+
+const outboxDispatchTotal = new client.Counter({
+  name: 'afripay_outbox_dispatch_total',
+  help: 'Outbox dispatch attempts by consumer and outcome',
+  labelNames: ['consumer', 'status'],
 // KYC attestation reconciliation (issue #1664): DB vs on-chain divergence counts.
 const kycMismatchTotal = new client.Counter({
   name: 'kyc_mismatch_total',
@@ -104,6 +120,25 @@ const ledgerListenerLagLedgers = new client.Gauge({
 const ledgerListenerLastEventTimestampSeconds = new client.Gauge({
   name: 'ledger_listener_last_event_timestamp_seconds',
   help: 'Unix time of the last proof of life from the ledger listener (stream event or caught-up poll)',
+  registers: [registry],
+});
+
+// Stream health for the single ledger-level payments stream (issue #1675).
+const ledgerListenerConnected = new client.Gauge({
+  name: 'ledger_listener_connected',
+  help: '1 while the ledger payments stream is open, 0 otherwise',
+  registers: [registry],
+});
+
+const ledgerListenerReconnectsTotal = new client.Counter({
+  name: 'ledger_listener_reconnects_total',
+  help: 'Total reconnects of the ledger payments stream',
+  registers: [registry],
+});
+
+const ledgerListenerLagSeconds = new client.Gauge({
+  name: 'ledger_listener_lag_seconds',
+  help: 'Seconds between the newest payment on Horizon and the newest payment the listener stream has delivered',
   registers: [registry],
 });
 
@@ -344,4 +379,7 @@ module.exports = {
   jobIntervalSeconds,
   jobItemsProcessedTotal,
   fraudRuleErrorsTotal,
+  outboxLagSeconds,
+  outboxPendingEvents,
+  outboxDispatchTotal,
 };
