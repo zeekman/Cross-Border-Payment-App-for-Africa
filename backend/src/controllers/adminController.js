@@ -1429,6 +1429,20 @@ async function updateTransactionMonitoringCase(req, res, next) {
   }
 }
 
+// BE-232: data-subject requests with their statutory deadlines. Overdue means
+// past due_at and not completed.
+async function getDsarRequests(req, res, next) {
+  try {
+    const limit = Math.min(parseInt(req.query.limit, 10) || 100, 500);
+    const { rows } = await db.query(
+      `SELECT id, user_id, type, status, requested_at, due_at, completed_at,
+              (completed_at IS NULL AND due_at < NOW()) AS overdue
+       FROM dsar_requests
+       ORDER BY (completed_at IS NULL) DESC, due_at ASC
+       LIMIT $1`,
+      [limit]
+    );
+    res.json({ requests: rows });
 // ---------------------------------------------------------------------------
 // Referral Fraud Review Queue (#1680)
 // ---------------------------------------------------------------------------
@@ -1609,6 +1623,7 @@ module.exports = {
   bulkKycUpdate,
   // #698
   getAuditLogs,
+  getDsarRequests,
   getGeoDenialsReport,
   // #979 (BE-032)
   overrideAmlFlag,
