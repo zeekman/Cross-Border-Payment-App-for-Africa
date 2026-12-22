@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Plus, Webhook, Copy, CheckCheck, RefreshCw, ChevronDown, ChevronUp, Clock } from 'lucide-react';
+import { Plus, Webhook, Copy, CheckCheck, RefreshCw, ChevronDown, ChevronUp, X } from 'lucide-react';
 import api from '../utils/api';
 import toast from 'react-hot-toast';
-import WebhookVerifyPanel from '../components/WebhookVerifyPanel';
+import WebhookVerifyPanel, { prettyBody } from '../components/WebhookVerifyPanel';
 import { useTranslation } from 'react-i18next';
 import { apiErrorMessage } from '../utils/apiError';
 
@@ -23,11 +23,49 @@ const HEALTH_STYLES = {
 };
 const HEALTH_LABELS = { healthy: 'Healthy', failing: 'Failing', disabled: 'Disabled' };
 const PAGE_SIZE = 20;
+const STATUS_STYLES = {
+  delivered: 'bg-green-500/20 text-green-400',
+  failed: 'bg-red-500/20 text-red-400',
+  pending: 'bg-yellow-500/20 text-yellow-400',
+};
+const BODY_PREVIEW_CHARS = 1024;
+const COUNT_PAGE_SIZE = 100;
+const COUNT_MAX_PAGES = 20;
+// Header names that could carry a credential. The signature header is deliberately not in this list.
+const SECRET_HEADER_RE = /secret|authorization|cookie|api[-_]?key|token/i;
 
 export function healthStatus(wh) {
   if (wh.health?.status) return wh.health.status;
   if (wh.disabled_at || !wh.active) return 'disabled';
   return (wh.consecutive_failures || 0) > 0 ? 'failing' : 'healthy';
+}
+
+function statusLabel(d) {
+  if (d.status === 'delivered') return 'Success';
+  if (d.status === 'failed') return `Failed ${d.status_code || '(no response)'}`;
+  return 'Pending';
+}
+
+function formatHeaders(headers) {
+  return Object.entries(headers)
+    .map(([k, v]) => `${k}: ${SECRET_HEADER_RE.test(k) ? '[redacted]' : v}`)
+    .join('\n');
+}
+
+// Counts failed attempts since `sinceMs` by walking the newest-first list. Stops at the first older row.
+async function countFailedSince(webhookId, sinceMs) {
+  let count = 0;
+  let cursor = null;
+  for (let i = 0; i < COUNT_MAX_PAGES; i++) {
+    const { data } = await api.get(`/webhooks/${webhookId}/deliveries`, {
+      params: { status: 'failed', limit: COUNT_PAGE_SIZE, ...(cursor ? { cursor } : {}) },
+    });
+    const inRange = data.deliveries.filter((d) => new Date(d.created_at).getTime() >= sinceMs);
+    count += inRange.length;
+    cursor = data.next_cursor;
+    if (!cursor || inRange.length < data.deliveries.length) return { count, capped: false };
+  }
+  return { count, capped: true };
 }
 
 // FE-203: per-endpoint health summary.
@@ -68,54 +106,187 @@ function EndpointHealth({ wh, onReenable, reenabling, locale }) {
   );
 }
 
-function DeliveryLog({ webhookId, events = [] }) {
+function DeliveryDrawer({ delivery, onClose, onRedeliver, redelivering, onVerify }) {
   const { t } = useTranslation();
+  const body = prettyBody(delivery.payload);
+  const response = delivery.response_body || '';
+  const truncated = response.length > BODY_PREVIEW_CHARS;
+
+  const copyBody = () => {
+    navigator.clipboard.writeText(body)
+      .then(() => toast.success('Copied request body'))
+      .catch(() => toast.error(t('webhooks.copyFailed')));
+  };
+
+  return (
+    <div className="fixed inset-0 z-20 flex justify-end bg-black/60" role="dialog" aria-modal="true" aria-label="Delivery details" onClick={onClose}>
+      <div className="bg-gray-900 w-full max-w-md h-full overflow-y-auto p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-mono text-sm text-white break-all">{delivery.event_type}</p>
+            <p className="font-mono text-xs text-gray-500 break-all">{delivery.event_id || delivery.id}</p>
+          </div>
+          <button onClick={onClose} aria-label="Close delivery details" className="text-gray-400 hover:text-white shrink-0">
+            <X size={18} />
+          </button>
+        </div>
+        <p className="text-xs text-gray-400">
+          {statusLabel(delivery)} · attempt {delivery.attempt}/{delivery.max_attempts}
+        </p>
+
+        <section className="space-y-1.5">
+          <h4 className="text-xs font-semibold text-gray-300">{t('webhookVerify.requestHeaders')}</h4>
+          {delivery.request_headers ? (
+            <pre className="bg-gray-800 rounded-xl p-3 text-xs text-gray-300 overflow-x-auto">{formatHeaders(delivery.request_headers)}</pre>
+          ) : (
+            <p className="text-xs text-gray-500">{t('webhookVerify.headersUnavailable')}</p>
+          )}
+        </section>
+
+        <section className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-semibold text-gray-300">Request body</h4>
+            {body && (
+              <button onClick={copyBody} className="text-xs text-primary-400 hover:text-primary-300 flex items-center gap-1">
+                <Copy size={12} /> Copy
+              </button>
+            )}
+          </div>
+          <pre className="bg-gray-800 rounded-xl p-3 text-xs text-gray-300 overflow-x-auto max-h-64">{body || 'Request body was not recorded.'}</pre>
+        </section>
+
+        <section className="space-y-1.5">
+          <h4 className="text-xs font-semibold text-gray-300">Response</h4>
+          <p className="text-xs text-gray-400">HTTP {delivery.status_code ?? '—'}</p>
+          {delivery.error_message && <p className="text-xs text-red-400 break-words">{delivery.error_message}</p>}
+          {response && (
+            <pre className="bg-gray-800 rounded-xl p-3 text-xs text-gray-300 overflow-x-auto max-h-48">
+              {truncated ? `${response.slice(0, BODY_PREVIEW_CHARS)}…` : response}
+            </pre>
+          )}
+          {truncated && <p className="text-xs text-gray-500">Truncated to {BODY_PREVIEW_CHARS} characters.</p>}
+        </section>
+
+        <div className="flex gap-2 pt-2">
+          {delivery.status === 'failed' && (
+            <button
+              onClick={() => onRedeliver(delivery.id)}
+              disabled={redelivering}
+              className="flex-1 py-2 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-sm disabled:opacity-50 flex items-center justify-center gap-1.5"
+            >
+              <RefreshCw size={14} className={redelivering ? 'animate-spin' : ''} /> Redeliver
+            </button>
+          )}
+          <button
+            onClick={() => onVerify(delivery)}
+            className="flex-1 py-2 rounded-xl bg-gray-800 text-gray-300 text-sm hover:text-white transition-colors"
+          >
+            Verify this delivery
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DeliveryLog({ webhookId, onVerify }) {
+  const { t, i18n } = useTranslation();
   const [deliveries, setDeliveries] = useState([]);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [retrying, setRetrying] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
-  const [eventFilter, setEventFilter] = useState('');
-  const [page, setPage] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  // Keyset pagination: `cursor` is the page on screen, `cursorHistory` the pages before it.
+  const [cursor, setCursor] = useState(null);
+  const [cursorHistory, setCursorHistory] = useState([]);
+  const [nextCursor, setNextCursor] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [redelivering, setRedelivering] = useState(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkSince, setBulkSince] = useState('');
+  const [bulkReview, setBulkReview] = useState(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
-  const loadDeliveries = async () => {
+  const loadDeliveries = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await api.get('/webhooks/deliveries', {
+      const { data } = await api.get(`/webhooks/${webhookId}/deliveries`, {
         params: {
-          webhook_id: webhookId,
           limit: PAGE_SIZE,
-          offset: page * PAGE_SIZE,
           ...(statusFilter ? { status: statusFilter } : {}),
-          ...(eventFilter ? { event_type: eventFilter } : {}),
+          ...(cursor ? { cursor } : {}),
         },
       });
       setDeliveries(data.deliveries);
-      setHasMore(Boolean(data.has_more));
+      setNextCursor(data.next_cursor || null);
     } catch {
       toast.error(t('webhooks.loadLogsFailed'));
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleRetry = async (deliveryId) => {
-    setRetrying(deliveryId);
-    try {
-      await api.post(`/webhooks/deliveries/${deliveryId}/retry`);
-      toast.success(t('webhooks.retryStarted'));
-      await loadDeliveries();
-    } catch {
-      toast.error(t('webhooks.retryFailed'));
-    } finally {
-      setRetrying(null);
-    }
-  };
+  }, [webhookId, statusFilter, cursor, t]);
 
   useEffect(() => {
     if (expanded) loadDeliveries();
-  }, [expanded, webhookId, statusFilter, eventFilter, page]); // eslint-disable-line react-hooks/exhaustive-deps -- loader reads these via closure
+  }, [expanded, loadDeliveries]);
+
+  const changeStatus = (value) => {
+    setStatusFilter(value);
+    setCursor(null);
+    setCursorHistory([]);
+  };
+  const goNext = () => {
+    setCursorHistory((h) => [...h, cursor]);
+    setCursor(nextCursor);
+  };
+  const goPrev = () => {
+    setCursor(cursorHistory[cursorHistory.length - 1] ?? null);
+    setCursorHistory((h) => h.slice(0, -1));
+  };
+
+  const handleRedeliver = async (deliveryId) => {
+    setRedelivering(deliveryId);
+    try {
+      await api.post(`/webhooks/${webhookId}/deliveries/${deliveryId}/redeliver`);
+      toast.success('Redelivery queued');
+      setSelected(null);
+      await loadDeliveries();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Redelivery failed');
+    } finally {
+      setRedelivering(null);
+    }
+  };
+
+  const reviewBulk = async () => {
+    const sinceMs = new Date(bulkSince).getTime();
+    if (Number.isNaN(sinceMs)) return;
+    setBulkBusy(true);
+    try {
+      const { count, capped } = await countFailedSince(webhookId, sinceMs);
+      setBulkReview({ since: new Date(sinceMs).toISOString(), count, capped });
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not count failed deliveries');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const confirmBulk = async () => {
+    setBulkBusy(true);
+    try {
+      const { data } = await api.post(`/webhooks/${webhookId}/redeliver-failed`, null, {
+        params: { since: bulkReview.since },
+      });
+      toast.success(`Queued ${data.enqueued} redeliveries${data.capped ? ` (capped at ${data.cap} events)` : ''}`);
+      setBulkReview(null);
+      setBulkOpen(false);
+      await loadDeliveries();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Bulk redelivery failed');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   return (
     <div className="border-t border-gray-700 pt-2 mt-2">
@@ -131,28 +302,73 @@ function DeliveryLog({ webhookId, events = [] }) {
       </button>
       {expanded && (
         <div className="mt-2">
-          <div className="flex gap-2 mb-2">
+          <div className="flex flex-wrap items-center gap-2 mb-2">
             <select
               aria-label="Filter deliveries by status"
               value={statusFilter}
-              onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
+              onChange={(e) => changeStatus(e.target.value)}
               className="bg-gray-800 text-xs text-gray-300 rounded-lg px-2 py-1"
             >
               <option value="">All statuses</option>
-              <option value="delivered">Delivered</option>
+              <option value="delivered">Success</option>
               <option value="failed">Failed</option>
               <option value="pending">Pending</option>
             </select>
-            <select
-              aria-label="Filter deliveries by event"
-              value={eventFilter}
-              onChange={(e) => { setEventFilter(e.target.value); setPage(0); }}
-              className="bg-gray-800 text-xs text-gray-300 rounded-lg px-2 py-1"
+            <button
+              onClick={() => { setBulkOpen((o) => !o); setBulkReview(null); }}
+              className="ml-auto text-xs text-primary-400 hover:text-primary-300"
             >
-              <option value="">All events</option>
-              {events.map((ev) => <option key={ev} value={ev}>{ev}</option>)}
-            </select>
+              Redeliver all failed since…
+            </button>
           </div>
+
+          {bulkOpen && (
+            <div className="bg-gray-800 rounded-lg p-3 mb-2 space-y-2 text-xs">
+              <label className="block text-gray-400">
+                Failed since
+                <input
+                  type="datetime-local"
+                  value={bulkSince}
+                  onChange={(e) => { setBulkSince(e.target.value); setBulkReview(null); }}
+                  className="mt-1 w-full bg-gray-900 rounded-lg px-2 py-1 text-gray-200"
+                />
+              </label>
+              {!bulkReview ? (
+                <button
+                  onClick={reviewBulk}
+                  disabled={!bulkSince || bulkBusy}
+                  className="w-full py-1.5 rounded-lg bg-gray-900 text-gray-300 disabled:opacity-50"
+                >
+                  {bulkBusy ? 'Counting…' : 'Count failed deliveries'}
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-gray-300">
+                    Redeliver up to {bulkReview.count}{bulkReview.capped ? '+' : ''} failed attempts since{' '}
+                    {new Date(bulkReview.since).toLocaleString(i18n.language)}? Events that already have a delivered
+                    attempt are skipped.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setBulkReview(null)}
+                      disabled={bulkBusy}
+                      className="flex-1 py-1.5 rounded-lg bg-gray-900 text-gray-300 disabled:opacity-50"
+                    >
+                      {t('webhooks.cancel')}
+                    </button>
+                    <button
+                      onClick={confirmBulk}
+                      disabled={bulkBusy || bulkReview.count === 0}
+                      className="flex-1 py-1.5 rounded-lg bg-primary-500 text-white disabled:opacity-50"
+                    >
+                      {bulkBusy ? 'Queuing…' : 'Redeliver'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {loading ? (
             <div className="flex justify-center py-4">
               <div className="w-4 h-4 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
@@ -160,60 +376,47 @@ function DeliveryLog({ webhookId, events = [] }) {
           ) : deliveries.length === 0 ? (
             <p className="text-xs text-gray-500 py-3 text-center">{t('webhooks.noDeliveries')}</p>
           ) : (
-            <div className="space-y-1.5 max-h-64 overflow-y-auto">
-              {deliveries.map(d => (
-                <div key={d.id} className="bg-gray-800 rounded-lg px-3 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-mono text-gray-300 truncate">{d.event_type}</span>
-                    <span className={`shrink-0 text-xs px-1.5 py-0.5 rounded font-medium ${
-                      d.status === 'delivered' ? 'bg-green-500/20 text-green-400' :
-                      d.status === 'failed' ? 'bg-red-500/20 text-red-400' :
-                      'bg-yellow-500/20 text-yellow-400'
-                    }`}>
-                      {d.status}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-gray-500 mt-1">
-                    <span>HTTP {d.status_code || '-'}</span>
-                    <span>·</span>
-                    <span className="flex items-center gap-0.5"><Clock size={10} /> {d.response_time_ms != null ? `${d.response_time_ms}ms` : '-'}</span>
-                    <span>·</span>
-                    <span>{d.attempt}/{d.max_attempts}</span>
-                  </div>
-                  <details className="mt-1 text-xs text-gray-500">
-                    <summary className="cursor-pointer">{t('webhookVerify.requestHeaders')}</summary>
-                    {d.request_headers ? (
-                      <pre className="mt-1 overflow-x-auto">
-                        {Object.entries(d.request_headers).map(([k, v]) => `${k}: ${v}`).join('\n')}
-                      </pre>
-                    ) : (
-                      <p className="mt-1">{t('webhookVerify.headersUnavailable')}</p>
-                    )}
-                  </details>
-                  {d.status === 'failed' && (
-                    <div className="flex items-center justify-between gap-2 mt-1">
-                      <span className="text-xs text-red-400 truncate" title={d.error_message}>
-                        {d.error_message ? d.error_message.slice(0, 60) : t('webhooks.unknownError')}
-                      </span>
-                      <button
-                        onClick={() => handleRetry(d.id)}
-                        disabled={retrying === d.id}
-                        className="shrink-0 text-xs text-primary-400 hover:text-primary-300 disabled:opacity-50 flex items-center gap-1"
-                      >
-                        <RefreshCw size={10} className={retrying === d.id ? 'animate-spin' : ''} />
-                        {t('webhooks.retry')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left text-gray-400">
+                <thead className="text-gray-500">
+                  <tr>
+                    <th className="font-medium py-1 pr-2">Event</th>
+                    <th className="font-medium py-1 pr-2">Event ID</th>
+                    <th className="font-medium py-1 pr-2">Status</th>
+                    <th className="font-medium py-1 pr-2">Attempts</th>
+                    <th className="font-medium py-1 pr-2">Latency</th>
+                    <th className="font-medium py-1">Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deliveries.map((d) => (
+                    <tr key={d.id} className="border-t border-gray-800">
+                      <td className="py-1.5 pr-2">
+                        <button onClick={() => setSelected(d)} className="font-mono text-gray-300 hover:text-white text-left break-all">
+                          {d.event_type}
+                        </button>
+                      </td>
+                      <td className="py-1.5 pr-2 font-mono max-w-[7rem] truncate" title={d.event_id}>{d.event_id || '—'}</td>
+                      <td className="py-1.5 pr-2">
+                        <span className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap ${STATUS_STYLES[d.status] || STATUS_STYLES.pending}`}>
+                          {statusLabel(d)}
+                        </span>
+                      </td>
+                      <td className="py-1.5 pr-2 whitespace-nowrap">{d.attempt}/{d.max_attempts}</td>
+                      <td className="py-1.5 pr-2 whitespace-nowrap">{d.latency_ms != null ? `${d.latency_ms}ms` : '—'}</td>
+                      <td className="py-1.5 whitespace-nowrap">{new Date(d.created_at).toLocaleString(i18n.language)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
-          {(page > 0 || hasMore) && (
+
+          {(cursorHistory.length > 0 || nextCursor) && (
             <div className="flex justify-between mt-2 text-xs">
-              <button onClick={() => setPage((p) => Math.max(p - 1, 0))} disabled={page === 0 || loading} className="text-gray-400 disabled:opacity-40">Previous</button>
-              <span className="text-gray-500">Page {page + 1}</span>
-              <button onClick={() => setPage((p) => p + 1)} disabled={!hasMore || loading} className="text-gray-400 disabled:opacity-40">Next</button>
+              <button onClick={goPrev} disabled={cursorHistory.length === 0 || loading} className="text-gray-400 disabled:opacity-40">Previous</button>
+              <span className="text-gray-500">Page {cursorHistory.length + 1}</span>
+              <button onClick={goNext} disabled={!nextCursor || loading} className="text-gray-400 disabled:opacity-40">Next</button>
             </div>
           )}
           <button
@@ -224,6 +427,16 @@ function DeliveryLog({ webhookId, events = [] }) {
             <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> {t('webhooks.refresh')}
           </button>
         </div>
+      )}
+
+      {selected && (
+        <DeliveryDrawer
+          delivery={selected}
+          onClose={() => setSelected(null)}
+          onRedeliver={handleRedeliver}
+          redelivering={redelivering === selected.id}
+          onVerify={(d) => { setSelected(null); onVerify(d); }}
+        />
       )}
     </div>
   );
@@ -243,6 +456,7 @@ export default function Webhooks() {
   const [copied, setCopied] = useState(null);
   const [availableEvents, setAvailableEvents] = useState(FALLBACK_EVENTS);
   const [reenabling, setReenabling] = useState(null);
+  const [verifyDelivery, setVerifyDelivery] = useState(null);
 
   const loadWebhooks = useCallback(() => api.get('/webhooks')
     .then(r => {
@@ -342,6 +556,11 @@ export default function Webhooks() {
     }
   };
 
+  const prefillVerify = (delivery) => {
+    setVerifyDelivery(delivery);
+    document.getElementById('verify-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
     <div className="px-4 py-6 max-w-lg mx-auto space-y-6">
       <div className="flex items-center justify-between">
@@ -405,7 +624,7 @@ export default function Webhooks() {
         </form>
       )}
 
-      <WebhookVerifyPanel />
+      <WebhookVerifyPanel delivery={verifyDelivery} onClearDelivery={() => setVerifyDelivery(null)} />
 
       {loading ? (
         <div className="flex justify-center py-10" role="status" aria-label={t('webhooks.loading')}>
@@ -470,7 +689,7 @@ export default function Webhooks() {
                 <p className="text-xs text-gray-600">{t('webhooks.created', { date: new Date(wh.created_at).toLocaleDateString(i18n.language) })}</p>
               </div>
               <EndpointHealth wh={wh} onReenable={handleReenable} reenabling={reenabling === wh.id} locale={i18n.language} />
-              <DeliveryLog webhookId={wh.id} events={wh.events} />
+              <DeliveryLog webhookId={wh.id} onVerify={prefillVerify} />
             </div>
           ))}
         </div>
