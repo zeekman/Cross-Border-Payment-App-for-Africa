@@ -127,11 +127,10 @@
     "new_password": "Nouveau mot de passe",
     "reset_submit": "Mettre à jour",
     "reset_submitting": "Mise à jour...",
-    "reset_success_toast": "Mot de passe mis à jour. Vous pouvez vous connecter.",
+    "reset_success_toast": "Mot de passe réinitialisé avec succès. Vous pouvez maintenant vous connecter.",
     "back_to_login": "Retour à la connexion",
     "missing_token": "Lien invalide. Demandez-en un nouveau depuis la connexion.",
-    "error_generic": "Une erreur s'est produite. Réessayez.",
-    "reset_success_toast": "Mot de passe réinitialisé avec succès. Vous pouvez maintenant vous connecter."
+    "error_generic": "Une erreur s'est produite. Réessayez."
   },
   "dashboard": {
     "greeting": "Bonjour,",
@@ -229,8 +228,7 @@
     "error": "Impossible de créer la demande",
     "invalid_amount": "Veuillez saisir un montant valide",
     "success": "Demande de paiement créée !",
-    "create_another": "Créer une autre"
-    "invalid_amount": "Entrez un montant valide avec jusqu'à 7 décimales",
+    "create_another": "Créer une autre",
     "link_copied": "Lien de demande copié dans le presse-papiers",
     "copy_failed": "Échec de la copie du lien de demande",
     "qr_generated": "Code QR de demande généré"
@@ -628,7 +626,48 @@
     "disclaimer": "Vos informations sont utilisées uniquement pour la vérification d'identité exigée par la réglementation financière. Les documents d'identité bruts ne sont jamais stockés dans notre base de données.",
     "submit": "Envoyer pour vérification",
     "submitted": "KYC envoyé avec succès. Nous examinerons votre demande sous peu.",
-    "submitFailed": "Échec de l'envoi. Veuillez réessayer."
+    "submitFailed": "Échec de l'envoi. Veuillez réessayer.",
+    "validationSummary": "Veuillez corriger les champs signalés.",
+    "invalidFileType": "Seuls les fichiers PNG, JPEG et PDF sont acceptés.",
+    "fileTooLarge": "Chaque fichier doit faire 5 Mo maximum."
+  },
+  "disputes": {
+    "title": "Ouvrir un litige",
+    "subtitle": "Signalez un paiement que vous n'avez pas reçu ou qui est incorrect.",
+    "loading": "Chargement des détails du séquestre…",
+    "missingEscrow": "Aucun séquestre n'a été indiqué. Ouvrez cette page depuis un séquestre confirmé.",
+    "unknownEscrow": "Nous n'avons pas trouvé ce séquestre.",
+    "loadFailed": "Impossible de charger les détails du séquestre.",
+    "escrowSummary": "Résumé du séquestre",
+    "amount": "Montant",
+    "agent": "Agent",
+    "confirmedAt": "Confirmé le",
+    "deadline": "Date limite de contestation",
+    "deadlinePassed": "La période de contestation est terminée. Vous ne pouvez plus ouvrir de litige pour ce séquestre.",
+    "reason": "Motif",
+    "reasonNotReceived": "Fonds non reçus",
+    "reasonPartial": "Montant partiel reçu",
+    "reasonWrongRecipient": "Mauvais destinataire",
+    "reasonOther": "Autre",
+    "selectReason": "Sélectionnez un motif",
+    "description": "Description",
+    "descriptionPlaceholder": "Décrivez ce qui s'est passé…",
+    "descriptionTooShort": "La description doit contenir au moins 20 caractères.",
+    "descriptionTooLong": "La description ne doit pas dépasser 2000 caractères.",
+    "evidence": "Preuves",
+    "evidenceHint": "Téléversez jusqu'à 3 fichiers PNG, JPEG ou PDF (5 Mo max. chacun).",
+    "filingFee": "Frais de dépôt",
+    "balance": "Votre solde",
+    "insufficientBalance": "Solde insuffisant pour payer les frais de dépôt.",
+    "confirmTitle": "Confirmer le litige",
+    "confirmBody": "Un litige sera ouvert et les frais de dépôt seront débités de votre compte.",
+    "pinLabel": "Code PIN",
+    "pinRequired": "Saisissez votre code PIN pour confirmer.",
+    "submit": "Ouvrir le litige",
+    "submitting": "Ouverture…",
+    "cancel": "Annuler",
+    "success": "Litige ouvert avec succès.",
+    "submitFailed": "Impossible d'ouvrir le litige. Veuillez réessayer."
   },
   "errors": {
     "generic": "Une erreur s'est produite. Veuillez réessayer.",
@@ -742,6 +781,8 @@
       "type_confirm": "Saisissez {{word}} pour confirmer",
       "confirm_button": "Supprimer définitivement mon compte",
       "done": "Votre compte a été supprimé."
+    }
+  },
   "support": {
     "title": "Tickets d’assistance",
     "new": "Nouveau ticket",

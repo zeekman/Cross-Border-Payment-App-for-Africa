@@ -3,6 +3,51 @@ const EXPECTED_HORIZON_URLS = {
   testnet: 'https://horizon-testnet.stellar.org'
 };
 
+// #1659: every configured contract id must be a valid StrKey contract address.
+const CONTRACT_ID_VARS = [
+  'ESCROW_CONTRACT_ID',
+  'AGENT_ESCROW_CONTRACT_ID',
+  'DISPUTE_RESOLUTION_CONTRACT_ID',
+  'FEE_DISTRIBUTOR_CONTRACT_ID',
+  'KYC_ATTESTATION_CONTRACT_ID',
+  'LOYALTY_TOKEN_CONTRACT_ID',
+  'SAVINGS_VAULT_CONTRACT_ID',
+  'RECURRING_PAYMENTS_CONTRACT_ID',
+  'MULTISIG_APPROVAL_CONTRACT_ID',
+  'GOVERNANCE_CONTRACT_ID',
+];
+
+// #1659: minimum deployed contract versions, e.g. MIN_CONTRACT_VERSIONS="escrow=2,loyalty-token=1".
+function parseMinContractVersions() {
+  const raw = process.env.MIN_CONTRACT_VERSIONS;
+  const out = {};
+  if (!isSet(raw)) return out;
+  raw.split(',').forEach((pair) => {
+    const [name, version] = pair.split('=').map((s) => (s || '').trim());
+    const parsed = Number(version);
+    if (name && Number.isInteger(parsed) && parsed > 0) out[name] = parsed;
+  });
+  return out;
+}
+
+function validateContractIds() {
+  let StrKey;
+  try {
+    ({ StrKey } = require('@stellar/stellar-sdk'));
+  } catch {
+    return;
+  }
+  const invalid = CONTRACT_ID_VARS.filter(
+    (name) => isSet(process.env[name]) && !StrKey.isValidContract(process.env[name].trim())
+  );
+  if (invalid.length > 0) {
+    console.error(
+      `\x1b[31m[CONFIG ERROR] Invalid contract id format (expected a StrKey contract address starting with "C"): ${invalid.join(', ')}\x1b[0m`
+    );
+    process.exit(1);
+  }
+}
+
 const REQUIRED_STRING_VARS = [
   'DATABASE_URL',
   'JWT_SECRET',
@@ -201,6 +246,37 @@ function validateEnv() {
       process.exit(1);
       return;
     }
+  }
+
+  validateContractIds();
+
+  // #1659: Horizon, Soroban RPC and the network passphrase must agree on the network.
+  const passphrase = (process.env.STELLAR_NETWORK_PASSPHRASE || '').trim();
+  const rpcUrl = (process.env.SOROBAN_RPC_URL || '').trim();
+  const mismatches = [];
+  if (passphrase) {
+    const expectedPassphrase =
+      network === 'mainnet'
+        ? 'Public Global Stellar Network ; September 2015'
+        : 'Test SDF Network ; September 2015';
+    if (passphrase !== expectedPassphrase) mismatches.push('STELLAR_NETWORK_PASSPHRASE');
+  }
+  if (rpcUrl) {
+    const looksMainnet = /mainnet|public/i.test(rpcUrl);
+    const looksTestnet = /testnet/i.test(rpcUrl);
+    if (network === 'mainnet' && looksTestnet) mismatches.push('SOROBAN_RPC_URL');
+    if (network !== 'mainnet' && looksMainnet) mismatches.push('SOROBAN_RPC_URL');
+  }
+  if (mismatches.length > 0) {
+    const message =
+      `\x1b[31m[CONFIG ERROR] Network mismatch: STELLAR_NETWORK="${network}" disagrees with ${mismatches.join(', ')}. ` +
+      'Horizon, Soroban RPC and the network passphrase must all refer to the same network.\x1b[0m';
+    if (process.env.NODE_ENV === 'production') {
+      console.error(message);
+      process.exit(1);
+      return;
+    }
+    console.warn(message.replace('[CONFIG ERROR]', '[CONFIG WARNING]'));
   }
 
   if (network === 'mainnet') {

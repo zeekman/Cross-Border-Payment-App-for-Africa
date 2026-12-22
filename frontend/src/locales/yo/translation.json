@@ -579,7 +579,10 @@
     "disclaimer": "A ń lo ìwífún rẹ nìkan fún ìfẹ̀rílàdí ìdánimọ̀ gẹ́gẹ́ bí òfin ìnáwó ṣe béèrè. A kì í tọ́jú àwọn ìwé ìdánimọ̀ gidi sí ibi ìpamọ́ dátà wa láé.",
     "submit": "Fi Ránṣẹ́ fún Ìfẹ̀rílàdí",
     "submitted": "A ti fi KYC ránṣẹ́ ní àṣeyọrí. A ó ṣàyẹ̀wò ìbéèrè rẹ láìpẹ́.",
-    "submitFailed": "Ìfiránṣẹ́ kùnà. Jọ̀wọ́ tún gbìyànjú."
+    "submitFailed": "Ìfiránṣẹ́ kùnà. Jọ̀wọ́ tún gbìyànjú.",
+    "validationSummary": "Jọ̀wọ́ ṣàtúnṣe àwọn ààyè tí a fi àmì sí.",
+    "fieldRequired": "Ààyè yìí gbọ́dọ̀ kún.",
+    "fieldInvalid": "Ààyè yìí kò tọ́."
   },
   "errors": {
     "generic": "Aṣiṣe kan ṣẹlẹ. Jọwọ gbiyanju lẹẹkansi.",
@@ -694,10 +697,6 @@
       "confirm_button": "Pa àkọọ́lẹ̀ mi rẹ́ pátápátá",
       "done": "A ti pa àkọọ́lẹ̀ rẹ rẹ́."
     }
-  "request": {
-    "invalid_amount": "Jọ̀wọ́ tẹ iye tó tọ́",
-    "success": "A ti ṣẹ̀dá ìbéèrè ìsanwó!",
-    "create_another": "Ṣẹ̀dá òmíràn"
   },
   "scheduled": {
     "error": "Àṣìṣe ṣẹlẹ̀ pẹ̀lú ìsanwó tí a ṣètò",
@@ -748,6 +747,7 @@
       "resolved": "Ti yanjú",
       "closed": "Ti pa"
     }
+  },
   "escrow": {
     "created": "A ti ṣẹ̀dá escrow ní àṣeyọrí",
     "create_failed": "Kùnà láti ṣẹ̀dá escrow",
@@ -799,5 +799,41 @@
     "member_remove_failed": "Kùnà láti yọ ọmọ-ẹgbẹ́ kúrò",
     "invalid_email": "Tẹ àdírẹ́sì ìmẹ̀li tó tọ́",
     "load_failed": "Kùnà láti gbé àwọn ètò wọlé"
+  },
+  "disputes": {
+    "title": "Ṣí Àríyànjiyàn",
+    "subtitle": "Ṣàlàyé ìṣòro rẹ pẹ̀lú ìsanwó yìí kí a lè ṣàyẹ̀wò rẹ̀.",
+    "missingEscrow": "A kò pèsè ID escrow. Jọ̀wọ́ padà sí ojú-ìwé escrow kí o tẹ \"Ṣí àríyànjiyàn\".",
+    "unknownEscrow": "A kò rí escrow yìí tàbí o kò ní àṣẹ láti wò ó.",
+    "loadFailed": "Kùnà láti gbé àlàyé escrow wọlé.",
+    "escrowSummary": "Àkópọ̀ escrow",
+    "amount": "Iye",
+    "agent": "Aṣojú",
+    "confirmedAt": "Àkókò ìjẹ́rìí",
+    "deadline": "Àkókò ìparí àkókò ìpèníjà",
+    "deadlinePassed": "Àkókò ìpèníjà ti parí. A kò lè gba àríyànjiyàn tuntun mọ́ fún escrow yìí.",
+    "reasonLabel": "Ìdí",
+    "reasonNotReceived": "N kò gba owó náà",
+    "reasonPartial": "N gba iye tí kò tó",
+    "reasonWrongRecipient": "A fi ránṣẹ́ sí ẹni tí kò tọ́",
+    "reasonOther": "Òmíràn",
+    "descriptionLabel": "Àpèjúwe",
+    "descriptionPlaceholder": "Ṣàlàyé ohun tó ṣẹlẹ̀ pẹ̀lú àlàyé tó pọ̀ tó...",
+    "descriptionTooShort": "Àpèjúwe gbọ́dọ̀ ní ó kéré tán àwọn àmì 20.",
+    "descriptionTooLong": "Àpèjúwe kò gbọdọ̀ ju àwọn àmì 2000 lọ.",
+    "evidenceLabel": "Ẹ̀rí",
+    "evidenceHint": "So àwọn àwòrán tàbí PDF mọ́ (PNG, JPEG tàbí PDF, MB 5 ọ̀kọ̀ọ̀kan).",
+    "filingFee": "Owó ìforúkọsílẹ̀",
+    "yourBalance": "Ìdájú rẹ",
+    "insufficientBalance": "Ìdájú rẹ kò tó láti san owó ìforúkọsílẹ̀.",
+    "confirmTitle": "Jẹ́rìí àríyànjiyàn rẹ",
+    "confirmBody": "A ó yọ owó ìforúkọsílẹ̀ {{fee}} kúrò ní ìdájú rẹ nígbà tí o bá fi ránṣẹ́.",
+    "pinLabel": "PIN",
+    "pinRequired": "Tẹ PIN rẹ láti jẹ́rìí.",
+    "submit": "Fi àríyànjiyàn ránṣẹ́",
+    "submitting": "Ń fi ránṣẹ́...",
+    "cancel": "Fagilé",
+    "submitFailed": "Kùnà láti ṣí àríyànjiyàn. Jọ̀wọ́ tún gbìyànjú.",
+    "created": "A ti ṣí àríyànjiyàn rẹ."
   }
 }

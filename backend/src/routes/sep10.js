@@ -16,7 +16,10 @@ const validate = (req, res, next) => {
  *     description: >
  *       Returns a base64-encoded Stellar transaction that the client must sign
  *       with their keypair and submit to POST /api/sep10/challenge to receive a JWT.
+ *       This path is fixed by the SEP-10 specification and is intentionally
+ *       excluded from the /api/v1 versioning scheme (see docs/api-versioning.md).
  *     tags: [SEP-10]
+ *     x-api-versioning: unversioned
  *     parameters:
  *       - in: query
  *         name: account
@@ -62,7 +65,10 @@ router.get(
  *       Accepts the challenge transaction signed by the client's keypair.
  *       Verifies both the server and client signatures, then returns a JWT
  *       for use with all authenticated API endpoints.
+ *       This path is fixed by the SEP-10 specification and is intentionally
+ *       excluded from the /api/v1 versioning scheme (see docs/api-versioning.md).
  *     tags: [SEP-10]
+ *     x-api-versioning: unversioned
  *     requestBody:
  *       required: true
  *       content:
@@ -102,7 +108,9 @@ router.post(
   postChallenge
 );
 
-// Legacy /.well-known/stellar.toml auth endpoints (SEP-10 spec path)
+// SEP-10 spec-required paths. These are intentionally NOT mounted under /api/v1
+// and are excluded from the API versioning scheme (see docs/api-versioning.md).
+// The /auth routes are served at /.well-known/stellar/auth by the app.
 router.get(
   '/auth',
   [query('account').isLength({ min: 56, max: 56 }).withMessage('Invalid Stellar account')],

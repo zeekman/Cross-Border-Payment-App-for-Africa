@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const logger = require('../utils/logger');
+const { withSpan } = require('../utils/tracing');
 const { amlScreeningsTotal, amlScreeningCoverageGauge } = require('../utils/metrics');
 
 const PROVIDER_BASE_URLS = {

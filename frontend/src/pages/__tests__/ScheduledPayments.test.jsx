@@ -16,6 +16,17 @@ jest.mock('../../testUtils', () => {
   };
 });
 
+const mockContractStates = {
+  paused: false,
+  loading: false,
+};
+
+jest.mock('../../hooks/useContractStates', () => ({
+  __esModule: true,
+  default: () => mockContractStates,
+  useContractStates: () => mockContractStates,
+}));
+
 import api from '../../api';
 import ScheduledPayments from '../ScheduledPayments';
 
@@ -49,6 +60,8 @@ const renderPage = () => render(<ScheduledPayments />);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockContractStates.paused = false;
+  mockContractStates.loading = false;
   mockGet.mockResolvedValue({ data: [] });
   mockPost.mockResolvedValue({ data: { id: 'sp_new' } });
   mockPut.mockResolvedValue({ data: {} });
@@ -130,12 +143,12 @@ describe('ScheduledPayments', () => {
       const amountInput =
         screen.queryByLabelText(/amount/i) ||
         screen.queryByPlaceholderText(/amount/i);
-      const submitButton =
-        screen.queryByRole('button', { name: /schedule|create|save|submit/i });
+      const submitButton = screen.getByTestId('scheduled-submit');
 
       expect(recipientInput).toBeTruthy();
       expect(amountInput).toBeTruthy();
       expect(submitButton).toBeTruthy();
+      expect(submitButton).not.toBeDisabled();
 
       fireEvent.change(recipientInput, {
         target: { value: 'carol@example.com' },
@@ -170,6 +183,42 @@ describe('ScheduledPayments', () => {
 
       expect(mockPost).toHaveBeenCalledTimes(1);
     });
+
+    it('disables submit and shows a paused banner when the contract is paused', async () => {
+      mockContractStates.paused = true;
+      mockGet.mockResolvedValue({ data: [] });
+
+      renderPage();
+
+      await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+      const submitButton = screen.getByTestId('scheduled-submit');
+      expect(submitButton).toBeDisabled();
+
+      expect(
+        screen.queryByText(/paused/i) ||
+          screen.queryByRole('alert'),
+      ).toBeTruthy();
+
+      const recipientInput =
+        screen.queryByLabelText(/recipient/i) ||
+        screen.queryByPlaceholderText(/recipient/i);
+      const amountInput =
+        screen.queryByLabelText(/amount/i) ||
+        screen.queryByPlaceholderText(/amount/i);
+
+      if (recipientInput) {
+        fireEvent.change(recipientInput, {
+          target: { value: 'carol@example.com' },
+        });
+      }
+      if (amountInput) {
+        fireEvent.change(amountInput, { target: { value: '75' } });
+      }
+      fireEvent.click(submitButton);
+
+      expect(mockPost).not.toHaveBeenCalled();
+    });
   });
 
   describe('validation errors', () => {
@@ -183,8 +232,7 @@ describe('ScheduledPayments', () => {
       const amountInput =
         screen.queryByLabelText(/amount/i) ||
         screen.queryByPlaceholderText(/amount/i);
-      const submitButton =
-        screen.queryByRole('button', { name: /schedule|create|save|submit/i });
+      const submitButton = screen.getByTestId('scheduled-submit');
 
       expect(amountInput).toBeTruthy();
       expect(submitButton).toBeTruthy();
@@ -215,8 +263,7 @@ describe('ScheduledPayments', () => {
       const amountInput =
         screen.queryByLabelText(/amount/i) ||
         screen.queryByPlaceholderText(/amount/i);
-      const submitButton =
-        screen.queryByRole('button', { name: /schedule|create|save|submit/i });
+      const submitButton = screen.getByTestId('scheduled-submit');
 
       expect(recipientInput).toBeTruthy();
       expect(amountInput).toBeTruthy();
@@ -257,8 +304,7 @@ describe('ScheduledPayments', () => {
       const amountInput =
         screen.queryByLabelText(/amount/i) ||
         screen.queryByPlaceholderText(/amount/i);
-      const submitButton =
-        screen.queryByRole('button', { name: /schedule|create|save|submit/i });
+      const submitButton = screen.getByTestId('scheduled-submit');
 
       expect(recipientInput).toBeTruthy();
       expect(amountInput).toBeTruthy();

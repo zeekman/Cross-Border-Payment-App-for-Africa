@@ -132,9 +132,19 @@ async function sendPasswordResetEmail(email, token) {
   return enqueueEmail({
     to: email,
     subject: 'Reset your AfriPay password',
-    html: `<p>You requested a password reset. This link expires in 1 hour and can only be used once.</p>
+    html: `<p>You requested a password reset. This link expires in 30 minutes and can only be used once.</p>
            <a href="${url}">${url}</a>
            <p>If you did not request this, you can ignore this email.</p>`,
+  });
+}
+
+async function sendPasswordResetNotification(email, ip, userAgent) {
+  return enqueueEmail({
+    to: email,
+    subject: 'AfriPay: Your password was reset',
+    html: `<p>Your AfriPay password was successfully reset and all active sessions have been signed out.</p>
+           <p>Request details: IP ${escapeHtml(ip || 'unknown')}, device: ${escapeHtml(userAgent || 'unknown')}.</p>
+           <p>If you did not make this change, please contact support immediately and reset your password again.</p>`,
   });
 }
 
@@ -297,6 +307,7 @@ module.exports = {
   getEmailQueue,
   sendVerificationEmail,
   sendPasswordResetEmail,
+  sendPasswordResetNotification,
   sendExpiryNotification,
   sendTransactionEmail,
   sendPaymentRequestExpiredEmail,
