@@ -4,6 +4,23 @@
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
+/*
+ * Self-hosted, subsetted Noto Sans Ethiopic (SIL Open Font License 1.1).
+ * The file lives at frontend/public/fonts/noto-sans-ethiopic-subset.woff2 and
+ * contains only the Ethiopic Unicode blocks below. Because of the
+ * `unicode-range` descriptor, browsers only download it when a page actually
+ * renders Ethiopic (Ge'ez) glyphs — e.g. when the active language is `am`.
+ * `font-display: swap` keeps Latin text visible while the font loads.
+ */
+@font-face {
+  font-family: 'Noto Sans Ethiopic';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/noto-sans-ethiopic-subset.woff2') format('woff2');
+  unicode-range: U+1200-137F, U+1380-139F, U+2D80-2DDF, U+AB00-AB2F;
+}
+
 body {
   @apply bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-gray-100 font-sans;
   -webkit-font-smoothing: antialiased;
@@ -67,6 +84,29 @@ body {
 /* Prevent iOS Safari auto-zoom on focus (viewport zoom stays enabled) */
 @media (max-width: 767px) {
   input, select, textarea { font-size: 16px !important; }
+}
+
+/*
+ * Ethiopic (Amharic) typography: Ge'ez glyphs are taller than Latin ones, so
+ * give them a little extra line height and avoid clipping in buttons and the
+ * bottom nav when the active language is `am`.
+ */
+html[lang='am'] body,
+html[lang='am'] button,
+html[lang='am'] a,
+html[lang='am'] input,
+html[lang='am'] select,
+html[lang='am'] textarea {
+  line-height: 1.6;
+}
+
+html[lang='am'] button,
+html[lang='am'] .bottom-nav-item {
+  min-height: 2.75rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 /* Print-only QR card (Receive page). Hidden on screen, shown when printing. */

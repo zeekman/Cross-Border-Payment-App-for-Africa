@@ -227,6 +227,50 @@ Every state-changing function in `multisig-approval` emits exactly one event. To
 Signer-rotation events (`EvtSignerChangeProposed`, `EvtSignerChanged`, `EvtSignerChangeCancelled`)
 are documented in `multisig-approval/src/lib.rs`.
 
+### `loyalty-token` SEP-41 compliance
+
+`loyalty-token` implements the SEP-41 fungible token interface (CAP-46-6). The compliance suite
+lives in `contracts/loyalty-token/src/test_sep41.rs` and checks every function signature and
+event shape against the spec.
+
+Standard SEP-41 functions implemented:
+
+| Function | Notes |
+|---|---|
+| `allowance(from, spender) -> i128` | Returns `0` once the allowance's `expiration_ledger` has passed |
+| `approve(from, spender, amount, expiration_ledger)` | Rejects `expiration_ledger < current ledger` when `amount > 0` |
+| `balance(id) -> i128` | |
+| `transfer(from, to, amount)` | |
+| `transfer_from(spender, from, to, amount)` | Reduces the allowance and emits the `approve` event |
+| `burn(from, amount)` | |
+| `burn_from(spender, from, amount)` | |
+| `decimals() -> u32` | Read-only, no storage writes |
+| `name() -> String` | Read-only, no storage writes |
+| `symbol() -> String` | Read-only, no storage writes |
+
+Standard event shapes:
+
+| Event | Topics | Data |
+|---|---|---|
+| `approve` | `("approve", from, spender)` | `(amount, expiration_ledger)` |
+| `transfer` | `("transfer", from, to)` | `amount` |
+| `mint` | `("mint", admin, to)` | `amount` |
+| `burn` | `("burn", from)` | `amount` |
+| `clawback` | `("clawback", admin, from)` | `amount` |
+
+Non-standard extensions (additive only — they do not change standard SEP-41 semantics):
+
+- `increase_allowance(from, spender, delta, expiration_ledger)` and
+  `decrease_allowance(from, spender, delta, expiration_ledger)` — convenience wrappers around
+  `approve`; they enforce the same expiration rule and emit the same `approve` event.
+- `snapshot_balance(id)` — read-only helper that returns the current balance without mutating
+  state or emitting events.
+- `redeem(user, tier_index)` — burns the user's tokens for a tiered fee discount and emits the
+  standard `burn` event so indexers observe the supply change.
+
+Intentional deviations from SEP-41: none. Any future deviation must be listed here with its
+reason.
+
 ## Building
 
 All contracts, the shared crates (`afripay-governance`, `afripay-types`) and `integration-tests`

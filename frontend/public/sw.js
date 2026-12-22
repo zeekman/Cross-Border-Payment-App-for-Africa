@@ -15,6 +15,22 @@ const SHELL_CACHE = 'afripay-shell-v1';
 const LEGACY_API_CACHE = 'afripay-api-v1';
 const LEGACY_SYNC_DB = 'workbox-background-sync';
 
+// Self-hosted Ethiopic (Ge'ez) font, only fetched/precached when the active
+// language is Amharic ('am') so other users never download it (#1697).
+const ETHIOPIC_FONT_URL = '/fonts/noto-sans-ethiopic-subset.woff2';
+const ETHIOPIC_FONT_LANG = 'am';
+
+const precacheEthiopicFont = () =>
+  caches.open(SHELL_CACHE).then(async (cache) => {
+    const hit = await cache.match(ETHIOPIC_FONT_URL);
+    if (hit) return;
+    const res = await fetch(ETHIOPIC_FONT_URL);
+    if (res.ok) await cache.put(ETHIOPIC_FONT_URL, res.clone());
+  });
+
+const dropEthiopicFont = () =>
+  caches.open(SHELL_CACHE).then((cache) => cache.delete(ETHIOPIC_FONT_URL));
+
 const isStaticAsset = (request) =>
   ['script', 'style', 'font', 'image'].includes(request.destination);
 
@@ -68,6 +84,17 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'CLEAR_USER_CACHE') {
     event.waitUntil(caches.delete(LEGACY_API_CACHE));
   }
+});
+
+// The app reports the active language so the Ethiopic font is precached for
+// offline use only while Amharic is selected (#1697).
+self.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'SET_LANGUAGE') return;
+  event.waitUntil(
+    event.data.language === ETHIOPIC_FONT_LANG
+      ? precacheEthiopicFont()
+      : dropEthiopicFont()
+  );
 });
 
 // ─── Web Push (existing) ─────────────────────────────────────────────────────

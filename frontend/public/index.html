@@ -10,6 +10,34 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Self-hosted Ethiopic (Ge'ez) font for Amharic. No third-party font CDN.
+         The @font-face uses unicode-range so the font is only fetched when
+         Ethiopic characters are actually rendered (i.e. when lang is "am"). -->
+    <link
+      rel="preload"
+      href="/fonts/noto-sans-ethiopic-ethiopic.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin="anonymous"
+    />
+    <style>
+      @font-face {
+        font-family: "Noto Sans Ethiopic";
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url("/fonts/noto-sans-ethiopic-ethiopic.woff2") format("woff2");
+        unicode-range: U+1200-137F, U+1380-139F, U+2D80-2DDF, U+AB00-AB2F;
+      }
+      @font-face {
+        font-family: "Noto Sans Ethiopic";
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url("/fonts/noto-sans-ethiopic-ethiopic-bold.woff2") format("woff2");
+        unicode-range: U+1200-137F, U+1380-139F, U+2D80-2DDF, U+AB00-AB2F;
+      }
+    </style>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>

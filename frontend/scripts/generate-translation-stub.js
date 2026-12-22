@@ -22,6 +22,7 @@ const LOCALES_DIR = path.join(__dirname, '../src/locales');
 const EN_PATH = path.join(LOCALES_DIR, 'en/translation.json');
 const NEW_LOCALE_DIR = path.join(LOCALES_DIR, localeCode);
 const NEW_LOCALE_PATH = path.join(NEW_LOCALE_DIR, 'translation.json');
+const TODO_SIDECAR_PATH = path.join(NEW_LOCALE_DIR, 'translation.todo.json');
 
 if (!fs.existsSync(EN_PATH)) {
   console.error(`Error: Base locale file not found: ${EN_PATH}`);
@@ -56,6 +57,37 @@ const contentWithMeta = content.replace(/^{/, header);
 
 fs.writeFileSync(NEW_LOCALE_PATH, contentWithMeta, 'utf8');
 
+// Collect every leaf key whose value is still an English placeholder.
+// The sidecar file lets the coverage checker distinguish unreviewed
+// placeholders from genuinely missing keys, and lets CI track pending
+// native-speaker review.
+function collectLeafKeys(obj, prefix = '', out = []) {
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === '_meta') continue;
+    const fullKey = prefix ? `${prefix}.${key}` : key;
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      collectLeafKeys(value, fullKey, out);
+    } else {
+      out.push(fullKey);
+    }
+  }
+  return out;
+}
+
+const todoKeys = collectLeafKeys(enTranslation).sort();
+const todoSidecar = {
+  _meta: {
+    locale: localeCode,
+    name: localeName,
+    status: '__TODO__',
+    note: 'Keys listed here still contain English placeholder text and MUST be reviewed by native speakers before production use.'
+  },
+  keys: todoKeys
+};
+
+fs.writeFileSync(TODO_SIDECAR_PATH, JSON.stringify(todoSidecar, null, 2) + '\n', 'utf8');
+
 console.log(`✅ Created ${localeCode}/translation.json`);
+console.log(`✅ Created ${localeCode}/translation.todo.json (${todoKeys.length} keys marked "__TODO__")`);
 console.log(`⚠️  This file contains English placeholder text.`);
 console.log(`    Replace with ${localeName} translations before production use.`);
