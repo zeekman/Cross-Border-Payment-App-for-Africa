@@ -7,37 +7,19 @@ import {
 import api from '../utils/api';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../components/ConfirmModal';
+import AdminLayout from '../components/admin/AdminLayout';
+import { useFormatters } from '../hooks/useFormatters';
 
 const ContractStateViewer = lazy(() => import('../components/ContractStateViewer'));
 
-const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-function formatDateLocal(dateStr) {
-  return new Intl.DateTimeFormat('en', {
-    month: 'short',
-    day: 'numeric',
-    timeZone,
-  }).format(new Date(dateStr + 'T00:00:00'));
-}
-
-function formatDateFull(dateStr) {
-  return new Intl.DateTimeFormat('en', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone,
-  }).format(new Date(dateStr + 'T00:00:00'));
-}
-
-function ChartTooltip({ active, payload, label }) {
+function ChartTooltip({ active, payload, label, formatDateFull, formatNumber }) {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-gray-900 border border-gray-700 rounded-lg p-3 shadow-xl">
       <p className="text-gray-400 text-xs mb-1">{formatDateFull(label)}</p>
       {payload.map((entry, i) => (
         <p key={i} className="text-sm font-semibold" style={{ color: entry.color }}>
-          {entry.name}: {typeof entry.value === 'number' ? entry.value.toLocaleString() : entry.value}
+          {entry.name}: {typeof entry.value === 'number' ? formatNumber(entry.value) : entry.value}
         </p>
       ))}
     </div>
@@ -84,6 +66,7 @@ async function pollExportJob(jobId, { intervalMs = 2000, maxAttempts = 60 } = {}
 
 export default function AdminDashboard() {
   const { t } = useTranslation();
+  const { formatFiat, formatNumber, formatDateFull } = useFormatters();
   const [stats, setStats] = useState(null);
   const [dailyStats, setDailyStats] = useState([]);
   const [stellarStats, setStellarStats] = useState(null);
@@ -220,6 +203,7 @@ export default function AdminDashboard() {
   }));
 
   return (
+    <AdminLayout activeSection="overview">
     <div className="px-4 py-6 max-w-6xl mx-auto space-y-6" role="main" aria-label={t('adminDashboard.title')}>
       <h2 className="text-2xl font-bold text-gray-900 dark:text-white">{t('adminDashboard.title')}</h2>
 
@@ -261,7 +245,7 @@ export default function AdminDashboard() {
             </div>
             <div>
               <p className="text-sm text-gray-500 dark:text-gray-400" id="stat-volume-label">{t('adminDashboard.stats.totalVolume')}</p>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white" aria-labelledby="stat-volume-label">{parseFloat(stats?.total_volume || 0).toFixed(2)}</p>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white" aria-labelledby="stat-volume-label">{formatFiat(stats?.total_volume || 0, 'USD')}</p>
             </div>
           </div>
         </div>
@@ -273,7 +257,7 @@ export default function AdminDashboard() {
             </div>
             <div>
               <p className="text-sm text-gray-500 dark:text-gray-400" id="stat-fees-label">{t('adminDashboard.stats.totalFees')}</p>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white" aria-labelledby="stat-fees-label">{parseFloat(stats?.total_fees || 0).toFixed(2)}</p>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white" aria-labelledby="stat-fees-label">{formatFiat(stats?.total_fees || 0, 'USD')}</p>
             </div>
           </div>
         </div>
@@ -325,5 +309,6 @@ export default function AdminDashboard() {
 
       {/* … rest of dashboard unchanged … */}
     </div>
+    </AdminLayout>
   );
 }
