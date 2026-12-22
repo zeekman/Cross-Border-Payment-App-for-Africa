@@ -15,6 +15,7 @@ import { TransactionCardSkeleton } from '../components/Skeleton';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { setCacheEntry, getCacheEntry } from '../utils/offlineDB';
 import { apiErrorMessage } from '../utils/apiError';
+import { useDataSaver } from '../context/DataSaverContext';
 
 const STATUS_COLORS = {
   completed: 'text-primary-400 bg-primary-500/10',
@@ -62,6 +63,7 @@ function buildHistoryParams(cursor, dateFrom, dateTo, asset, statuses, direction
 export default function TransactionHistory() {
   const navigate = useNavigate();
   const { activeWalletId } = useWallet();
+  const { dataSaver } = useDataSaver();
   const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useTranslation();
   const { isOnline } = useOnlineStatus();
@@ -250,9 +252,10 @@ export default function TransactionHistory() {
     }
   }, [nextCursor, loadingMore, dateFrom, dateTo, asset, selectedStatuses, filter]);
 
-  // IntersectionObserver: load next page when sentinel scrolls into view
+  // IntersectionObserver: load next page when sentinel scrolls into view.
+  // With Data Saver on, pages load only on explicit "Load more" taps instead.
   useEffect(() => {
-    if (!sentinelRef.current) return undefined;
+    if (dataSaver || !sentinelRef.current) return undefined;
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting && hasMore && !loadingMore) {
@@ -263,7 +266,7 @@ export default function TransactionHistory() {
     );
     observer.observe(sentinelRef.current);
     return () => observer.disconnect();
-  }, [hasMore, loadingMore, loadMore]);
+  }, [dataSaver, hasMore, loadingMore, loadMore]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -615,6 +618,7 @@ export default function TransactionHistory() {
         </div>
       ) : (
         <>
+          <div role="list" aria-label="Transactions">
           <FixedSizeList
             height={Math.min(filtered.length * 116, 600)}
             itemCount={filtered.length}
@@ -625,7 +629,14 @@ export default function TransactionHistory() {
             {({ index, style }) => {
               const tx = filtered[index];
               return (
-                <div style={style} key={tx.id} className="pb-3">
+                <div
+                  style={style}
+                  key={tx.id}
+                  className="pb-3"
+                  role="listitem"
+                  aria-setsize={hasMore ? -1 : filtered.length}
+                  aria-posinset={index + 1}
+                >
                   <button
                     onClick={() => navigate(`/history/${tx.id}`)}
                     className="w-full bg-gray-900 rounded-xl p-4 hover:bg-gray-800 transition-colors text-left"
@@ -740,7 +751,20 @@ export default function TransactionHistory() {
               );
             }}
           </FixedSizeList>
-          {hasMore && (
+          </div>
+          {hasMore && dataSaver && (
+            <div className="flex justify-center py-4">
+              <button
+                type="button"
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="px-4 py-2 bg-gray-800 text-white rounded-lg text-sm hover:bg-gray-700 transition-colors disabled:opacity-50"
+              >
+                {loadingMore ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : 'Load more'}
+              </button>
+            </div>
+          )}
+          {hasMore && !dataSaver && (
             <div ref={sentinelRef} className="flex justify-center py-4" aria-live="polite" aria-label="Loading more transactions">
               {loadingMore && <Loader2 size={20} className="animate-spin text-primary-400" />}
             </div>
