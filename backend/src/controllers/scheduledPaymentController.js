@@ -97,9 +97,9 @@ async function createOnchain({ id, userId, recipient_wallet, amount, asset, freq
   try {
     const schedule = await recurringPayments.getSchedule(scheduleId);
     await db.query(
-      `INSERT INTO scheduled_payments (id, user_id, sender_wallet, recipient_wallet, amount, asset, frequency, memo, run_at, status, active, mode, onchain_schedule_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', true, 'onchain', $10)`,
-      [id, userId, senderWallet, recipient_wallet, amount, asset, frequency, memo || null, schedule.nextPaymentAt, scheduleId]
+      `INSERT INTO scheduled_payments (id, user_id, sender_wallet, recipient_wallet, amount, asset, frequency, memo, run_at, status, active, mode, onchain_schedule_id, creation_tx_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', true, 'onchain', $10, $11)`,
+      [id, userId, senderWallet, recipient_wallet, amount, asset, frequency, memo || null, schedule.nextPaymentAt, scheduleId, txHash]
     );
   } catch (err) {
     // Don't leave an authorised on-chain schedule without a row. Best-effort cancel.
@@ -179,14 +179,15 @@ async function list(req, res, next) {
     const userId = req.user.userId;
 
     const result = await db.query(
-      `SELECT id, recipient_wallet, amount, asset, frequency, next_run_at, active, last_run_at, failed_attempts, mode, onchain_schedule_id
+      `SELECT id, recipient_wallet, amount, asset, frequency, next_run_at, active, last_run_at, failed_attempts, mode, onchain_schedule_id, creation_tx_hash
        FROM scheduled_payments
        WHERE user_id = $1
        ORDER BY next_run_at ASC`,
       [userId]
     );
 
-    res.json({ payments: result.rows });
+    // Lets the UI show or hide the on-chain option without a separate config call.
+    res.json({ payments: result.rows, onchain_enabled: onchainEnabled() });
   } catch (err) {
     next(err);
   }
