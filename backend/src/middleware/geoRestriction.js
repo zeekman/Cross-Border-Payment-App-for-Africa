@@ -61,12 +61,18 @@ function geoRestriction(req, res, next) {
   // (country, route, timestamp, hashed/anonymized IP via auditLog's IP
   // anonymization). Fire-and-forget — audit.js already fails silently so
   // this never breaks the denial response.
-  const recordDenial = (country) => {
-    geoDenialsTotal.inc({ country: country || 'unknown', route: req.baseUrl || req.originalUrl });
+  const recordDenial = (country, ipSource, ip) => {
+    geoDenialsTotal.inc({
+      country: country || 'unknown',
+      route: req.baseUrl || req.originalUrl,
+      ip_source: ipSource || 'unknown',
+    });
     auditLog(req, 'geo_restriction_denied', {
       type: 'request',
       newValue: {
         country: country || null,
+        ipSource: ipSource || 'unknown',
+        ip: ip || null,
         route: req.baseUrl || req.originalUrl,
         method: req.method,
         timestamp: new Date().toISOString(),
@@ -77,10 +83,13 @@ function geoRestriction(req, res, next) {
   // Determine the client IP. When `trust proxy` is configured Express has
   // already resolved req.ip from X-Forwarded-For using the configured hop
   // count, so req.ip is authoritative and no direct header access is needed.
+  // X-Forwarded-For is never consulted unless trust proxy is configured.
+  const trustProxy = isTrustProxyConfigured(req);
   let ip = req.ip;
+  let ipSource = 'socket';
   let ipFromHeader = false;
 
-  if (!ip && isTrustProxyConfigured(req)) {
+  if (!ip && trustProxy) {
     // Express could not resolve the address but the header is safe to parse
     // because trust proxy is explicitly enabled. Prefer req.ips (the chain
     // Express resolved) so the hop count is honored.
@@ -92,6 +101,7 @@ function geoRestriction(req, res, next) {
 
     if (ip) {
       ipFromHeader = true;
+      ipSource = 'trusted-proxy-header';
       logger.warn(
         'Geo-restriction: resolved client IP from X-Forwarded-For header - verify proxy configuration',
         {
@@ -103,6 +113,10 @@ function geoRestriction(req, res, next) {
         }
       );
     }
+  } else if (ip && trustProxy && Array.isArray(req.ips) && req.ips.length > 0) {
+    // Express resolved req.ip through the trusted proxy chain.
+    ipSource = 'trusted-proxy-header';
+    ipFromHeader = true;
   }
 
   if (!ip) {
@@ -117,7 +131,7 @@ function geoRestriction(req, res, next) {
         : undefined,
     });
 
-    recordDenial(null);
+    recordDenial(null, 'unresolved', null);
     return blocked();
   }
 
@@ -128,13 +142,14 @@ function geoRestriction(req, res, next) {
     logger.warn('Blocked request from sanctioned country', {
       requestId: req.requestId,
       ip,
+      ipSource,
       ipFromHeader,
       country,
       method: req.method,
       path: redactUrl(req.originalUrl),
     });
 
-    recordDenial(country);
+    recordDenial(country, ipSource, ip);
     return blocked();
   }
 

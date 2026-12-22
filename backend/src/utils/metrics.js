@@ -88,6 +88,11 @@ const outboxDispatchTotal = new client.Counter({
   name: 'afripay_outbox_dispatch_total',
   help: 'Outbox dispatch attempts by consumer and outcome',
   labelNames: ['consumer', 'status'],
+// KYC attestation reconciliation (issue #1664): DB vs on-chain divergence counts.
+const kycMismatchTotal = new client.Counter({
+  name: 'kyc_mismatch_total',
+  help: 'KYC DB vs on-chain attestation mismatches detected, by divergence type',
+  labelNames: ['type'],
   registers: [registry],
 });
 
@@ -311,7 +316,30 @@ const redisUp = new client.Gauge({
   registers: [registry],
 });
 
+// #1680: referral fraud review queue
+const referralReviewsPending = new client.Gauge({
+  name: 'referral_reviews_pending',
+  help: 'Number of referral rewards currently held in pending_review awaiting admin decision',
+  registers: [registry],
+});
+
+const referralReviewsTotal = new client.Counter({
+  name: 'referral_reviews_total',
+  help: 'Total referral review outcomes, labelled by outcome (approved, rejected, expired)',
+  labelNames: ['outcome'],
+  registers: [registry],
+});
+
+const referralReviewApprovalRate = new client.Gauge({
+  name: 'referral_review_approval_rate',
+  help: 'Ratio of approved referral reviews to all decided reviews (approved + rejected)',
+  registers: [registry],
+});
+
 module.exports = {
+  referralReviewsPending,
+  referralReviewsTotal,
+  referralReviewApprovalRate,
   priceOracleFetchTotal,
   registry,
   redisUp,

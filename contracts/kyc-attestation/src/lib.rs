@@ -36,7 +36,15 @@
 //!   any `AttestationByTier`-only records into `TieredAttestation` and then
 //!   deletes both legacy keys.
 
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Bytes, Env, Symbol};
+use soroban_sdk::{
+    contract, contractimpl, contracttype, panic_with_error, Address, Bytes, Env, Symbol,
+};
+
+mod errors;
+pub use errors::Error;
+
+/// Maximum number of entries accepted by a single batch revocation call.
+pub const MAX_BATCH_SIZE: u32 = 50;
 
 #[cfg(test)]
 mod test;
@@ -467,37 +475,30 @@ impl KycAttestationContract {
         None
     }
 
-    /// Revoke attestations for multiple users atomically (all tiers).
-    pub fn revoke_batch(env: Env, admin: Address, users: soroban_sdk::Vec<Address>) {
+    /// Revoke every tier for up to `MAX_BATCH_SIZE` users in one invocation.
+    ///
+    /// Emits the same events as [`Self::batch_revoke`]: `kyc_revoked` and
+    /// `AttestationRevoked` per revoked record, then `kyc_batch_revoked` and
+    /// `BatchRevocationCompleted` once.
+    pub fn batch_revoke_all_tiers(env: Env, admin: Address, users: soroban_sdk::Vec<Address>) {
         Self::bump_instance(&env);
         admin.require_auth();
         Self::assert_admin(&env, &admin);
+        Self::assert_batch_size(&env, users.len());
 
         let now = env.ledger().timestamp();
         let mut revoked_count = 0u32;
         for user in users.iter() {
             for tier in [KycTier::Basic, KycTier::Enhanced, KycTier::Business] {
-                if let Some(record) = Self::revoke_record(&env, &user, tier, now) {
+                if Self::revoke_and_emit(&env, &admin, &user, tier, now) {
                     revoked_count += 1;
-                    env.events().publish(
-                        (Symbol::new(&env, "kyc_revoked"), user.clone(), tier),
-                        KycRevokedEvent {
-                            admin: admin.clone(),
-                            revoked_at: now,
-                            revocation_count: record.revocation_count,
-                        },
-                    );
                 }
             }
         }
-
-        env.events().publish(
-            (Symbol::new(&env, "kyc_batch_revoked"),),
-            KycBatchRevokedEvent { admin, count: revoked_count },
-        );
+        Self::emit_batch_completed(&env, admin, revoked_count, now);
     }
 
-    /// Revoke a batch of `(user, tier)` attestations in a single invocation.
+    /// Revoke up to `MAX_BATCH_SIZE` `(user, tier)` attestations in one invocation.
     pub fn batch_revoke(
         env: Env,
         admin: Address,
@@ -506,53 +507,16 @@ impl KycAttestationContract {
         Self::bump_instance(&env);
         admin.require_auth();
         Self::assert_admin(&env, &admin);
-
-        if revocations.len() > 50 {
-            panic!("Batch size exceeds maximum of 50");
-        }
+        Self::assert_batch_size(&env, revocations.len());
 
         let now = env.ledger().timestamp();
         let mut revoked_count = 0u32;
-
         for (user, tier) in revocations.iter() {
-            let record = match Self::revoke_record(&env, &user, tier, now) {
-                Some(record) => record,
-                None => continue,
-            };
-            revoked_count += 1;
-
-            env.events().publish(
-                (Symbol::new(&env, "kyc_revoked"), user.clone(), tier),
-                KycRevokedEvent {
-                    admin: admin.clone(),
-                    revoked_at: now,
-                    revocation_count: record.revocation_count,
-                },
-            );
-            env.events().publish(
-                (Symbol::new(&env, "AttestationRevoked"),),
-                AttestationRevoked {
-                    user: user.clone(),
-                    tier,
-                },
-            );
+            if Self::revoke_and_emit(&env, &admin, &user, tier, now) {
+                revoked_count += 1;
+            }
         }
-
-        env.events().publish(
-            (Symbol::new(&env, "kyc_batch_revoked"),),
-            KycBatchRevokedEvent {
-                admin: admin.clone(),
-                count: revoked_count,
-            },
-        );
-        env.events().publish(
-            (Symbol::new(&env, "BatchRevocationCompleted"),),
-            BatchRevocationCompleted {
-                count: revoked_count,
-                admin,
-                timestamp: now,
-            },
-        );
+        Self::emit_batch_completed(&env, admin, revoked_count, now);
     }
 
     /// Return the full attestation record for `user` and `tier`, or panic if none exists.
@@ -608,6 +572,55 @@ impl afripay_types::KycAttestationInterface for KycAttestationContract {
 
 mod governance;
 pub use governance::{CONTRACT_VERSION, UPGRADE_TIMELOCK_SECS};
+    fn assert_batch_size(env: &Env, len: u32) {
+        if len > MAX_BATCH_SIZE {
+            panic_with_error!(env, Error::BatchTooLarge);
+        }
+    }
+
+    /// Revoke one record and emit its per-item events. Returns `false` if
+    /// there was nothing to revoke.
+    fn revoke_and_emit(env: &Env, admin: &Address, user: &Address, tier: KycTier, now: u64) -> bool {
+        let record = match Self::revoke_record(env, user, tier, now) {
+            Some(record) => record,
+            None => return false,
+        };
+        env.events().publish(
+            (Symbol::new(env, "kyc_revoked"), user.clone(), tier),
+            KycRevokedEvent {
+                admin: admin.clone(),
+                revoked_at: now,
+                revocation_count: record.revocation_count,
+            },
+        );
+        env.events().publish(
+            (Symbol::new(env, "AttestationRevoked"),),
+            AttestationRevoked {
+                user: user.clone(),
+                tier,
+            },
+        );
+        true
+    }
+
+    fn emit_batch_completed(env: &Env, admin: Address, count: u32, now: u64) {
+        env.events().publish(
+            (Symbol::new(env, "kyc_batch_revoked"),),
+            KycBatchRevokedEvent {
+                admin: admin.clone(),
+                count,
+            },
+        );
+        env.events().publish(
+            (Symbol::new(env, "BatchRevocationCompleted"),),
+            BatchRevocationCompleted {
+                count,
+                admin,
+                timestamp: now,
+            },
+        );
+    }
+
     fn assert_admin(env: &Env, caller: &Address) {
         let stored: Address = env
             .storage()
