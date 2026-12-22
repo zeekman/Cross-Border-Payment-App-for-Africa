@@ -1780,6 +1780,7 @@ module.exports = {
   removeAccountSigner,
   mergeAccount,
   clawbackAsset,
+  issueAsset,
   setDataEntry,
   getDataEntries,
   server,

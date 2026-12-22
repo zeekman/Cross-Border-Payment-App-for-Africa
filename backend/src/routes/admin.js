@@ -44,6 +44,13 @@ const {
 } = require('../controllers/adminController');
 const { getDeadLetterNotifications } = require('../controllers/notificationController');
 const {
+  listApprovals,
+  approveProposal,
+  rejectProposal,
+  executeProposal,
+  linkSigner,
+} = require('../controllers/multisigApprovalController');
+const {
   VALID_STATUSES: SUPPORT_STATUSES,
   adminListTickets,
   adminGetTicket,
@@ -125,6 +132,25 @@ router.post('/clawback',
   validate,
   clawback
 );
+
+/**
+ * Multisig approvals for high-value operations (issue #1642).
+ * Clawback and above-threshold issuance are proposed on the multisig-approval contract
+ * and execute only after quorum. Approvals are signatures over the on-chain proposal hash.
+ */
+router.put(
+  '/approvals/signer',
+  [
+    body('signer_address').notEmpty().withMessage('signer_address is required'),
+    body('signature').notEmpty().withMessage('signature is required'),
+  ],
+  validate,
+  linkSigner
+);
+router.get('/approvals', listApprovals);
+router.post('/approvals/:id/approve', [param('id').isInt({ min: 1 })], validate, approveProposal);
+router.post('/approvals/:id/reject', [param('id').isInt({ min: 1 })], validate, rejectProposal);
+router.post('/approvals/:id/execute', [param('id').isInt({ min: 1 })], validate, executeProposal);
 
 router.post(
   '/kyc/:userId/approve',

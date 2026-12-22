@@ -1,6 +1,7 @@
 const db = require('../db');
 const { issueAsset, getAssetInfo, getAssetMetadataByCodeAndIssuer } = require('../services/stellar');
 const logger = require('../utils/logger');
+const { createProposal, issuanceRequiresApproval } = require('./multisigApprovalController');
 const cache = require('../utils/cache');
 
 // Issue AFRI tokens to a recipient (admin only)
@@ -12,6 +13,18 @@ async function issueTokens(req, res, next) {
       const err = new Error('Recipient and positive amount are required');
       err.status = 400;
       throw err;
+    }
+
+    // Issuance at or above MULTISIG_ISSUANCE_THRESHOLD needs multisig quorum (issue #1642).
+    if (issuanceRequiresApproval(amount)) {
+      const proposal = await createProposal(req, {
+        operation: 'issue',
+        payload: { recipient, amount },
+        amount,
+        description: `issue AFRI ${amount} to ${recipient}`.slice(0, 200),
+        recipient,
+      });
+      return res.status(202).json({ message: 'Issuance proposed; awaiting multisig approval', ...proposal });
     }
 
     const result = await issueAsset(recipient, amount);
