@@ -44,6 +44,7 @@ const Swap = React.lazy(() => import("./pages/Swap"));
 const BatchPayment = React.lazy(() => import("./pages/BatchPayment"));
 const AdminDashboard = React.lazy(() => import("./pages/AdminDashboard"));
 const Disputes = React.lazy(() => import("./pages/Disputes"));
+const OpenDispute = React.lazy(() => import("./pages/OpenDispute"));
 const DisputeDetail = React.lazy(() => import("./pages/DisputeDetail"));
 
 const LoadingFallback = () => (
@@ -180,6 +181,7 @@ function AppRoutes() {
           <Route path="referrals" element={<Referrals />} />
           <Route path="escrow" element={<Escrow />} />
           <Route path="disputes" element={<Suspense fallback={<LoadingFallback />}><Disputes /></Suspense>} />
+          <Route path="disputes/new" element={<Suspense fallback={<LoadingFallback />}><OpenDispute /></Suspense>} />
           <Route path="disputes/:id" element={<Suspense fallback={<LoadingFallback />}><DisputeDetail /></Suspense>} />
           <Route
             path="admin"

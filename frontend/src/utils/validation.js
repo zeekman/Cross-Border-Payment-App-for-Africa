@@ -54,6 +54,8 @@ export function parseMuxedAddress(address) {
   if (!StrKey.isValidMed25519PublicKey(value)) return null;
   const muxed = MuxedAccount.fromAddress(value, '0');
   return { baseAccount: muxed.baseAccount().accountId(), id: muxed.id() };
+}
+
 /**
  * Address-poisoning guard. Attackers send dust from addresses that share
  * the first and last characters of an address the victim uses often, so a

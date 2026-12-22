@@ -134,4 +134,14 @@ async function sendOTP(to, code) {
   return sendSMS(to, message);
 }
 
-module.exports = { sendSMS, sendOTP, maskDigits, maskPhone, SUPPORTED_PROVIDERS };
+/**
+ * Notifies a user by SMS that their password was reset.
+ * Contains no secrets, but goes through the same masked logging path.
+ */
+async function sendPasswordResetSms(to) {
+  const message =
+    'Your AfriPay password was reset. If this was not you, contact support immediately.';
+  return sendSMS(to, message);
+}
+
+module.exports = { sendSMS, sendOTP, sendPasswordResetSms, maskDigits, maskPhone, SUPPORTED_PROVIDERS };
