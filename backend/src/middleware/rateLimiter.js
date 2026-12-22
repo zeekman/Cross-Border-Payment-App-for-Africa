@@ -350,6 +350,16 @@ function createEmailSendLimiter({ limitedResponse } = {}) {
 }
 const emailSendLimiter = createEmailSendLimiter();
 
+// Webhook redelivery (single and bulk): 5/min per user. Each bulk call can enqueue up to
+// 500 deliveries, so this stops a loop from flooding a merchant's endpoint.
+const redeliveryLimiter = buildLimiter({
+  windowMs: WINDOW_1MIN,
+  max: 5,
+  prefix: 'webhook-redeliver',
+  keyGenerator: makeKeyByUser,
+  error: 'Too many redelivery requests. Please try again later.',
+});
+
 // Token-guessing surfaces (reset-password, verify-email): 10/min per IP.
 const tokenVerifyLimiter = buildLimiter({
   windowMs: WINDOW_1MIN,
@@ -533,6 +543,7 @@ module.exports = {
   dsarLimiter,
   emailSendLimiter,
   createEmailSendLimiter,
+  redeliveryLimiter,
   tokenVerifyLimiter,
   secondFactorLimiter,
   phoneOtpVerifyLimiter,

@@ -3,7 +3,8 @@ const db = require('../db');
 const { validatePublicUrl } = require('../utils/ssrfValidator');
 const { validateOutboundUrl } = require('../utils/ssrf');
 const { encryptSecret, decryptSecret } = require('../utils/symmetricEncryption');
-const { retryDelivery, attemptDelivery } = require('../services/webhook');
+const { retryDelivery, attemptDelivery, enqueueRedeliveries } = require('../services/webhook');
+const { isQueueEnabled } = require('../services/webhookQueue');
 
 const { WEBHOOK_EVENTS: VALID_EVENTS, WEBHOOK_EVENT_DESCRIPTIONS } = require('../services/webhookEvents');
 const {
@@ -263,6 +264,165 @@ async function update(req, res, next) {
   }
 }
 
+const REDELIVERY_CAP = 500;
+const DEFAULT_REDELIVERY_WINDOW_DAYS = 7;
+const DELIVERY_STATUSES = ['delivered', 'failed', 'pending'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CURSOR_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
+
+/**
+ * Resource loader for isAdminOrOwner on /:id routes. Another user's webhook comes back
+ * as null, so it looks missing (404) rather than forbidden. Admins never reach the loader.
+ */
+async function loadWebhookForOwner(req) {
+  if (!UUID_RE.test(req.params.id)) return null;
+  const { rows } = await db.query('SELECT id, user_id FROM webhooks WHERE id = $1', [req.params.id]);
+  if (!rows[0] || rows[0].user_id !== req.user.userId) return null;
+  return rows[0];
+}
+
+// Opaque keyset cursor over (created_at, id), newest first.
+function encodeCursor(row) {
+  return Buffer.from(JSON.stringify({ t: row.cursor_at, i: row.id })).toString('base64url');
+}
+
+function decodeCursor(raw) {
+  try {
+    const { t, i } = JSON.parse(Buffer.from(String(raw), 'base64url').toString('utf8'));
+    if (typeof t !== 'string' || !CURSOR_TIME_RE.test(t) || typeof i !== 'string' || !UUID_RE.test(i)) return null;
+    return { t, i };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * GET /api/webhooks/:id/deliveries?status=&cursor=&limit=
+ * Delivery attempts for one endpoint, newest first. `next_cursor` is null on the last page.
+ */
+async function listWebhookDeliveries(req, res, next) {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Webhook not found' });
+    const { status, cursor: rawCursor } = req.query;
+    if (status !== undefined && !DELIVERY_STATUSES.includes(status)) {
+      return res.status(400).json({ error: `status must be one of ${DELIVERY_STATUSES.join(', ')}` });
+    }
+    let cursor = null;
+    if (rawCursor !== undefined) {
+      cursor = decodeCursor(rawCursor);
+      if (!cursor) return res.status(400).json({ error: 'Invalid cursor' });
+    }
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100);
+
+    const params = [req.params.id];
+    let where = 'wd.webhook_id = $1';
+    if (status) {
+      params.push(status);
+      where += ` AND wd.status = $${params.length}`;
+    }
+    if (cursor) {
+      params.push(cursor.t, cursor.i);
+      where += ` AND (wd.created_at, wd.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
+    }
+    params.push(limit + 1);
+
+    const { rows } = await db.query(
+      `SELECT wd.id, wd.payload->>'id' AS event_id, wd.event_type, wd.status, wd.status_code,
+              wd.response_time_ms AS latency_ms, wd.attempt, wd.max_attempts, wd.error_message,
+              wd.response_body, wd.created_at,
+              to_char(wd.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+       FROM webhook_deliveries wd
+       WHERE ${where}
+       ORDER BY wd.created_at DESC, wd.id DESC
+       LIMIT $${params.length}`,
+      params
+    );
+
+    const page = rows.slice(0, limit);
+    res.json({
+      deliveries: page.map(({ cursor_at: _omit, ...delivery }) => delivery),
+      next_cursor: rows.length > limit ? encodeCursor(page[page.length - 1]) : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/webhooks/:id/deliveries/:deliveryId/redeliver
+ * Re-enqueues one failed delivery's original payload (same event id, fresh signature).
+ */
+async function redeliverDelivery(req, res, next) {
+  try {
+    if (!UUID_RE.test(req.params.id) || !UUID_RE.test(req.params.deliveryId)) {
+      return res.status(404).json({ error: 'Failed delivery not found' });
+    }
+    const { rows: hooks } = await db.query('SELECT id, user_id, active FROM webhooks WHERE id = $1', [req.params.id]);
+    if (!hooks.length) return res.status(404).json({ error: 'Webhook not found' });
+    if (!isQueueEnabled()) return res.status(503).json({ error: 'Redelivery is unavailable: the webhook queue is not running' });
+    if (!hooks[0].active) return res.status(409).json({ error: 'Webhook endpoint is disabled. Re-enable it before redelivering.' });
+
+    const { rows } = await db.query(
+      `SELECT id, event_type, payload FROM webhook_deliveries
+       WHERE id = $1 AND webhook_id = $2 AND status = 'failed'`,
+      [req.params.deliveryId, req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Failed delivery not found' });
+
+    await enqueueRedeliveries(hooks[0], rows);
+    res.status(202).json({ message: 'Redelivery queued', enqueued: 1 });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/webhooks/:id/redeliver-failed?since=<ISO 8601>
+ * Re-enqueues failed deliveries since `since` (default: 7 days ago), capped at
+ * REDELIVERY_CAP events. Events that already have a delivered attempt are skipped, and
+ * one failed attempt is sent per event, so a retried event is not sent twice.
+ */
+async function redeliverFailed(req, res, next) {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Webhook not found' });
+    let since = new Date(Date.now() - DEFAULT_REDELIVERY_WINDOW_DAYS * 86_400_000);
+    if (req.query.since) {
+      since = new Date(req.query.since);
+      if (Number.isNaN(since.getTime())) return res.status(400).json({ error: 'since must be an ISO 8601 timestamp' });
+    }
+
+    const { rows: hooks } = await db.query('SELECT id, user_id, active FROM webhooks WHERE id = $1', [req.params.id]);
+    if (!hooks.length) return res.status(404).json({ error: 'Webhook not found' });
+    if (!isQueueEnabled()) return res.status(503).json({ error: 'Redelivery is unavailable: the webhook queue is not running' });
+    if (!hooks[0].active) return res.status(409).json({ error: 'Webhook endpoint is disabled. Re-enable it before redelivering.' });
+
+    const { rows } = await db.query(
+      `SELECT id, event_type, payload FROM (
+         SELECT DISTINCT ON (COALESCE(wd.payload->>'id', wd.id::text))
+                wd.id, wd.event_type, wd.payload, wd.created_at
+         FROM webhook_deliveries wd
+         WHERE wd.webhook_id = $1 AND wd.status = 'failed' AND wd.created_at >= $2
+           AND NOT EXISTS (
+             SELECT 1 FROM webhook_deliveries ok
+             WHERE ok.webhook_id = wd.webhook_id AND ok.status = 'delivered'
+               AND COALESCE(ok.payload->>'id', ok.id::text) = COALESCE(wd.payload->>'id', wd.id::text)
+           )
+         ORDER BY COALESCE(wd.payload->>'id', wd.id::text), wd.created_at DESC
+       ) latest
+       ORDER BY created_at DESC
+       LIMIT $3`,
+      [req.params.id, since.toISOString(), REDELIVERY_CAP + 1]
+    );
+
+    const capped = rows.length > REDELIVERY_CAP;
+    const batch = rows.slice(0, REDELIVERY_CAP);
+    const enqueued = await enqueueRedeliveries(hooks[0], batch);
+    res.status(202).json({ message: 'Redelivery queued', enqueued, capped, cap: REDELIVERY_CAP });
+  } catch (err) {
+    next(err);
+  }
+}
+
 function listEvents(req, res) {
   res.json({
     events: VALID_EVENTS.map((name) => ({ name, description: WEBHOOK_EVENT_DESCRIPTIONS[name] })),
@@ -299,4 +459,17 @@ async function reenable(req, res, next) {
   }
 }
 
-module.exports = { listEvents, create, update, list, listDeliveries, retry, rotateSecret, reenable };
+module.exports = {
+  listEvents,
+  create,
+  update,
+  list,
+  listDeliveries,
+  listWebhookDeliveries,
+  loadWebhookForOwner,
+  redeliverDelivery,
+  redeliverFailed,
+  retry,
+  rotateSecret,
+  reenable,
+};
