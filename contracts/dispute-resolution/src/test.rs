@@ -60,7 +60,7 @@ fn test_initialize_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "already initialized")]
+#[should_panic(expected = "Error(Contract, #1)")]
 fn test_double_initialize_panics() {
     let (env, client, admin, arbitrator, usdc_id, super_arbitrator) = setup();
     client.initialize(&admin, &arbitrator, &usdc_id, &256u32, &super_arbitrator);
@@ -177,7 +177,7 @@ fn test_open_dispute_by_recipient() {
 }
 
 #[test]
-#[should_panic(expected = "amount must be positive")]
+#[should_panic(expected = "Error(Contract, #3)")]
 fn test_open_dispute_zero_amount_panics() {
     let (env, client, _, _, _, _) = setup();
     let sender = Address::generate(&env);
@@ -217,7 +217,7 @@ fn test_open_dispute_sends_filing_fee_to_fee_distributor_on_loss() {
 }
 
 #[test]
-#[should_panic(expected = "Insufficient balance for dispute filing fee")]
+#[should_panic(expected = "Error(Contract, #5)")]
 fn test_open_dispute_insufficient_filing_fee_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let sender = Address::generate(&env);
@@ -259,7 +259,7 @@ fn test_update_filing_fee_applies_new_fee() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not admin")]
+#[should_panic(expected = "Error(Contract, #21)")]
 fn test_update_filing_fee_non_admin_panics() {
     let (env, client, _, _, _, _) = setup();
     let impostor = Address::generate(&env);
@@ -267,14 +267,14 @@ fn test_update_filing_fee_non_admin_panics() {
 }
 
 #[test]
-#[should_panic(expected = "filing fee exceeds maximum of 50 USDC")]
+#[should_panic(expected = "Error(Contract, #26)")]
 fn test_update_filing_fee_above_cap_panics() {
     let (_, client, admin, _, _, _) = setup();
     client.update_filing_fee(&admin, &500_000_001);
 }
 
 #[test]
-#[should_panic(expected = "opener must be sender or recipient")]
+#[should_panic(expected = "Error(Contract, #4)")]
 fn test_open_dispute_third_party_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let sender = Address::generate(&env);
@@ -334,7 +334,7 @@ fn test_submit_evidence_appends_instead_of_overwriting() {
 }
 
 #[test]
-#[should_panic(expected = "evidence limit reached for this party")]
+#[should_panic(expected = "Error(Contract, #8)")]
 fn test_submit_evidence_per_party_cap() {
     let (env, client, _, _, usdc_id, _) = setup();
     let (sender, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -356,7 +356,7 @@ fn test_submit_evidence_cap_is_per_party() {
 }
 
 #[test]
-#[should_panic(expected = "submitter is not a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #4)")]
 fn test_submit_evidence_third_party_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let (_, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -365,7 +365,7 @@ fn test_submit_evidence_third_party_panics() {
 }
 
 #[test]
-#[should_panic(expected = "evidence exceeds maximum allowed size")]
+#[should_panic(expected = "Error(Contract, #7)")]
 fn test_submit_evidence_uri_too_long_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let (sender, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -375,7 +375,7 @@ fn test_submit_evidence_uri_too_long_panics() {
 }
 
 #[test]
-#[should_panic(expected = "dispute deadline has passed")]
+#[should_panic(expected = "Error(Contract, #10)")]
 fn test_submit_evidence_after_deadline_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let (sender, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -420,7 +420,7 @@ fn test_resolve_for_sender_refunds_sender() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not the arbitrator")]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn test_resolve_non_arbitrator_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let (_, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -429,7 +429,7 @@ fn test_resolve_non_arbitrator_panics() {
 }
 
 #[test]
-#[should_panic(expected = "dispute is not open")]
+#[should_panic(expected = "Error(Contract, #9)")]
 fn test_resolve_already_resolved_panics() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let (_, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -463,7 +463,7 @@ fn test_claim_expired_after_deadline_refunds_sender() {
 }
 
 #[test]
-#[should_panic(expected = "resolution deadline has not elapsed")]
+#[should_panic(expected = "Error(Contract, #25)")]
 fn test_claim_expired_before_deadline_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let (sender, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -471,7 +471,7 @@ fn test_claim_expired_before_deadline_panics() {
 }
 
 #[test]
-#[should_panic(expected = "resolution deadline has not elapsed")]
+#[should_panic(expected = "Error(Contract, #25)")]
 fn test_claim_expired_exactly_at_deadline_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let (sender, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -480,7 +480,7 @@ fn test_claim_expired_exactly_at_deadline_panics() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not the dispute sender")]
+#[should_panic(expected = "Error(Contract, #24)")]
 fn test_claim_expired_wrong_caller_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let (_, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -490,7 +490,7 @@ fn test_claim_expired_wrong_caller_panics() {
 }
 
 #[test]
-#[should_panic(expected = "dispute is not open")]
+#[should_panic(expected = "Error(Contract, #9)")]
 fn test_claim_expired_after_resolution_panics() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let (sender, _, id) = open(&env, &client, &usdc_id, 500_0000000);
@@ -525,7 +525,7 @@ fn test_propose_and_accept_arbitrator_updates_arbitrator() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not admin")]
+#[should_panic(expected = "Error(Contract, #21)")]
 fn test_propose_new_arbitrator_non_admin_panics() {
     let (env, client, _, _, _, _) = setup();
     let impostor = Address::generate(&env);
@@ -556,7 +556,7 @@ fn test_appeal_by_recipient_sets_under_appeal() {
 }
 
 #[test]
-#[should_panic(expected = "appeal already filed")]
+#[should_panic(expected = "Error(Contract, #14)")]
 fn test_second_appeal_panics() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let amount = 500_0000000i128;
@@ -567,7 +567,7 @@ fn test_second_appeal_panics() {
 }
 
 #[test]
-#[should_panic(expected = "caller is not a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #4)")]
 fn test_appeal_by_third_party_panics() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let amount = 500_0000000i128;
@@ -578,7 +578,7 @@ fn test_appeal_by_third_party_panics() {
 }
 
 #[test]
-#[should_panic(expected = "appeal window has closed")]
+#[should_panic(expected = "Error(Contract, #16)")]
 fn test_appeal_after_deadline_panics() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let amount = 500_0000000i128;
@@ -589,7 +589,7 @@ fn test_appeal_after_deadline_panics() {
 }
 
 #[test]
-#[should_panic(expected = "dispute is not in the appeal window")]
+#[should_panic(expected = "Error(Contract, #15)")]
 fn test_appeal_on_open_dispute_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let amount = 500_0000000i128;
@@ -612,7 +612,7 @@ fn test_no_appeal_finalized_after_deadline() {
 }
 
 #[test]
-#[should_panic(expected = "dispute is not awaiting finalization")]
+#[should_panic(expected = "Error(Contract, #22)")]
 fn test_appeal_filed_blocks_finalization() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let amount = 700_0000000i128;
@@ -624,7 +624,7 @@ fn test_appeal_filed_blocks_finalization() {
 }
 
 #[test]
-#[should_panic(expected = "appeal window has not yet closed")]
+#[should_panic(expected = "Error(Contract, #17)")]
 fn test_finalize_before_deadline_panics() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let amount = 500_0000000i128;
@@ -634,7 +634,7 @@ fn test_finalize_before_deadline_panics() {
 }
 
 #[test]
-#[should_panic(expected = "dispute is not awaiting finalization")]
+#[should_panic(expected = "Error(Contract, #22)")]
 fn test_finalize_open_dispute_panics() {
     let (env, client, _, _, usdc_id, _) = setup();
     let amount = 500_0000000i128;
@@ -669,7 +669,7 @@ fn test_super_arbitrator_resolution_for_sender() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not the super arbitrator")]
+#[should_panic(expected = "Error(Contract, #12)")]
 fn test_resolve_appeal_non_super_arbitrator_panics() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let amount = 500_0000000i128;
@@ -681,7 +681,7 @@ fn test_resolve_appeal_non_super_arbitrator_panics() {
 }
 
 #[test]
-#[should_panic(expected = "dispute is not under appeal")]
+#[should_panic(expected = "Error(Contract, #18)")]
 fn test_resolve_appeal_without_appeal_panics() {
     let (env, client, _, arbitrator, usdc_id, super_arbitrator) = setup();
     let amount = 500_0000000i128;
@@ -706,7 +706,7 @@ fn test_set_super_arbitrator_updates_address() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not admin")]
+#[should_panic(expected = "Error(Contract, #21)")]
 fn test_set_super_arbitrator_non_admin_panics() {
     let (env, client, _, _, _, _) = setup();
     let impostor = Address::generate(&env);
@@ -754,7 +754,7 @@ fn test_accept_admin_requires_new_admin_auth() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not admin")]
+#[should_panic(expected = "Error(Contract, #21)")]
 fn test_propose_admin_non_admin_panics() {
     let (env, client, _, _, _, _) = setup();
     let impostor = Address::generate(&env);
@@ -763,7 +763,7 @@ fn test_propose_admin_non_admin_panics() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not admin")]
+#[should_panic(expected = "Error(Contract, #21)")]
 fn test_old_admin_loses_privileges_after_rotation() {
     let (env, client, admin, _, _, _) = setup();
     let new_admin = Address::generate(&env);
@@ -788,7 +788,7 @@ fn test_cancel_admin_proposal_blocks_accept() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not admin")]
+#[should_panic(expected = "Error(Contract, #21)")]
 fn test_cancel_admin_proposal_non_admin_panics() {
     let (env, client, admin, _, _, _) = setup();
     let new_admin = Address::generate(&env);
@@ -889,7 +889,7 @@ fn test_cast_vote_no_quorum_funds_stay_locked() {
 
 /// Acceptance criterion: duplicate vote rejected — an arbitrator cannot vote twice.
 #[test]
-#[should_panic(expected = "arbitrator has already voted")]
+#[should_panic(expected = "Error(Contract, #31)")]
 fn test_cast_vote_duplicate_rejected() {
     let (_, client, _, arb1, _arb2, _arb3, _, _, id) = setup_panel();
 
@@ -910,7 +910,7 @@ fn test_set_and_get_escrow_contract() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: caller is not admin")]
+#[should_panic(expected = "Error(Contract, #21)")]
 fn test_set_escrow_contract_non_admin_panics() {
     let (env, client, _, _, _, _) = setup();
     let impostor = Address::generate(&env);
@@ -938,7 +938,7 @@ fn test_open_escrow_dispute_non_escrow_caller_panics() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: escrow contract not registered")]
+#[should_panic(expected = "Error(Contract, #20)")]
 fn test_open_escrow_dispute_unregistered_escrow_panics() {
     let (env, client, admin, _, _, _) = setup();
     let registered = Address::generate(&env);
@@ -969,7 +969,7 @@ fn test_open_escrow_dispute_charges_filing_fee() {
 }
 
 #[test]
-#[should_panic(expected = "Insufficient balance for dispute filing fee")]
+#[should_panic(expected = "Error(Contract, #5)")]
 fn test_open_escrow_dispute_without_fee_balance_panics() {
     let (env, client, admin, _, _, _) = setup();
     let escrow = Address::generate(&env);
@@ -980,7 +980,7 @@ fn test_open_escrow_dispute_without_fee_balance_panics() {
 }
 
 #[test]
-#[should_panic(expected = "opener must be sender or recipient")]
+#[should_panic(expected = "Error(Contract, #4)")]
 fn test_open_escrow_dispute_third_party_opener_panics() {
     let (env, client, admin, _, usdc_id, _) = setup();
     let escrow = Address::generate(&env);
@@ -1004,7 +1004,7 @@ fn test_open_escrow_dispute_third_party_opener_panics() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized: escrow contract not registered")]
+#[should_panic(expected = "Error(Contract, #20)")]
 fn test_open_escrow_dispute_unregistered_escrow_panics() {
     let (env, client, admin, _, _, _) = setup();
     let escrow = Address::generate(&env);
@@ -1060,14 +1060,14 @@ fn setup_conflicted_panel() -> (
 }
 
 #[test]
-#[should_panic(expected = "arbitrator is a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #13)")]
 fn test_cast_vote_by_sender_arbitrator_panics() {
     let (_, client, _, _, arb1, _, _, _, id) = setup_conflicted_panel();
     client.cast_vote(&arb1, &id, &false);
 }
 
 #[test]
-#[should_panic(expected = "arbitrator is a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #13)")]
 fn test_cast_vote_by_recipient_arbitrator_panics() {
     let (env, client, admin, _, usdc_id, _) = setup();
     let arb = Address::generate(&env);
@@ -1080,7 +1080,7 @@ fn test_cast_vote_by_recipient_arbitrator_panics() {
 }
 
 #[test]
-#[should_panic(expected = "arbitrator is a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #13)")]
 fn test_cast_vote_by_agent_arbitrator_panics() {
     let (env, client, admin, _, usdc_id, _) = setup();
     let agent = Address::generate(&env);
@@ -1144,7 +1144,7 @@ fn test_open_dispute_emits_arbitrator_recused() {
 }
 
 #[test]
-#[should_panic(expected = "arbitrator is a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #13)")]
 fn test_resolve_dispute_by_party_arbitrator_panics() {
     let (env, client, _, arbitrator, usdc_id, _) = setup();
     let recipient = Address::generate(&env);
@@ -1157,7 +1157,7 @@ fn test_resolve_dispute_by_party_arbitrator_panics() {
 }
 
 #[test]
-#[should_panic(expected = "arbitrator is a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #13)")]
 fn test_resolve_dispute_for_agent_by_agent_arbitrator_panics() {
     let (env, client, admin, arbitrator, usdc_id, _) = setup();
     let escrow = Address::generate(&env);
@@ -1172,7 +1172,7 @@ fn test_resolve_dispute_for_agent_by_agent_arbitrator_panics() {
 }
 
 #[test]
-#[should_panic(expected = "arbitrator is a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #13)")]
 fn test_resolve_appeal_by_party_super_arbitrator_panics() {
     let (env, client, _, arbitrator, usdc_id, super_arbitrator) = setup();
     let sender = Address::generate(&env);
@@ -1206,7 +1206,7 @@ fn test_substitute_super_arbitrator_resolves_conflicted_appeal() {
 }
 
 #[test]
-#[should_panic(expected = "super arbitrator is not a party to this dispute")]
+#[should_panic(expected = "Error(Contract, #29)")]
 fn test_substitute_super_arbitrator_requires_conflict() {
     let (env, client, admin, _, usdc_id, _) = setup();
     let (_, _, id) = open(&env, &client, &usdc_id, 500_0000000i128);

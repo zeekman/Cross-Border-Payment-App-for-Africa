@@ -53,10 +53,12 @@
 //!   per-dispute substitute via [`assign_substitute_super_arbitrator`].
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, token, Address, BytesN, Env, IntoVal, String, Symbol,
-    Vec,
-    contract, contractimpl, contracttype, token, Address, Bytes, Env, Symbol, Vec,
+    contract, contractimpl, contracttype, panic_with_error, token, Address, Bytes, BytesN, Env,
+    IntoVal, String, Symbol, Vec,
 };
+
+mod errors;
+pub use errors::Error;
 
 #[cfg(test)]
 mod test;
@@ -406,7 +408,7 @@ fn is_party(env: &Env, dispute: &Dispute, addr: &Address) -> bool {
 /// Panic if `arbitrator` is a party to `dispute`.
 fn require_not_party(env: &Env, dispute: &Dispute, arbitrator: &Address) {
     if is_party(env, dispute, arbitrator) {
-        panic!("arbitrator is a party to this dispute");
+        panic_with_error!(env, Error::ArbitratorIsParty);
     }
 }
 
@@ -473,7 +475,7 @@ fn pending_ruling(env: &Env, dispute: &Dispute) -> Ruling {
 fn record_ruling(env: &Env, dispute: &mut Dispute, ruling: Ruling) {
     if ruling == Ruling::Agent {
         if dispute_agent(env, dispute.id).is_none() {
-            panic!("dispute has no agent");
+            panic_with_error!(env, Error::NoAgent);
         }
         env.storage()
             .persistent()
@@ -515,7 +517,7 @@ impl DisputeResolutionContract {
         // script and install their own admin (#1442).
         admin.require_auth();
         if env.storage().instance().has(&DataKey::Admin) {
-            panic!("already initialized");
+            panic_with_error!(env, Error::AlreadyInitialized);
         }
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Arbitrator, &arbitrator);
@@ -562,10 +564,10 @@ impl DisputeResolutionContract {
         bump_instance(&env);
         governance::require_not_paused(&env);
         if amount <= 0 {
-            panic!("amount must be positive");
+            panic_with_error!(env, Error::InvalidAmount);
         }
         if opener != sender && opener != recipient {
-            panic!("opener must be sender or recipient");
+            panic_with_error!(env, Error::NotParty);
         }
 
         opener.require_auth();
@@ -584,10 +586,10 @@ impl DisputeResolutionContract {
         let token_client = token::Client::new(&env, &usdc);
         let balance = token_client.balance(&opener);
         if balance < filing_fee {
-            panic!("Insufficient balance for dispute filing fee");
+            panic_with_error!(env, Error::InsufficientFilingFee);
         }
         if balance < amount + filing_fee {
-            panic!("insufficient balance");
+            panic_with_error!(env, Error::InsufficientBalance);
         }
 
         // Lock both the dispute amount and the filing fee in the contract
@@ -699,7 +701,7 @@ impl DisputeResolutionContract {
         bump_instance(&env);
         governance::require_not_paused(&env);
         if amount <= 0 {
-            panic!("amount must be positive");
+            panic_with_error!(env, Error::InvalidAmount);
         }
         // A contract calling this function directly authorizes itself, so this
         // proves the call really comes from `escrow_contract`.
@@ -713,10 +715,10 @@ impl DisputeResolutionContract {
             .get(&DataKey::EscrowContract)
             .expect("escrow contract not set");
         if escrow_contract != trusted_escrow {
-            panic!("unauthorized: escrow contract not registered");
+            panic_with_error!(env, Error::EscrowContractNotRegistered);
         }
         if opener != sender && opener != recipient {
-            panic!("opener must be sender or recipient");
+            panic_with_error!(env, Error::NotParty);
         }
 
         opener.require_auth();
@@ -734,7 +736,7 @@ impl DisputeResolutionContract {
         if filing_fee > 0 {
             let token_client = token::Client::new(&env, &usdc);
             if token_client.balance(&opener) < filing_fee {
-                panic!("Insufficient balance for dispute filing fee");
+                panic_with_error!(env, Error::InsufficientFilingFee);
             }
             token_client.transfer(&opener, &env.current_contract_address(), &filing_fee);
         }
@@ -864,7 +866,7 @@ impl DisputeResolutionContract {
                 .get(&DataKey::MaxEvidenceBytes)
                 .expect("not initialized");
             if u.len() > max_uri_bytes {
-                panic!("evidence exceeds maximum allowed size");
+                panic_with_error!(env, Error::EvidenceTooLarge);
             }
         }
 
@@ -873,23 +875,23 @@ impl DisputeResolutionContract {
         let dispute: Dispute = load_dispute(&env, dispute_id);
 
         if dispute.status != DisputeStatus::Open {
-            panic!("dispute is not open");
+            panic_with_error!(env, Error::DisputeNotOpen);
         }
         if env.ledger().timestamp() >= dispute.deadline {
-            panic!("dispute deadline has passed");
+            panic_with_error!(env, Error::DeadlinePassed);
         }
 
         if submitter != dispute.sender
             && submitter != dispute.recipient
             && dispute_agent(&env, dispute_id) != Some(submitter.clone())
         {
-            panic!("submitter is not a party to this dispute");
+            panic_with_error!(env, Error::NotParty);
         }
 
         let party_key = DataKey::PartyEvidenceCount(dispute_id, submitter.clone());
         let party_count: u32 = env.storage().persistent().get(&party_key).unwrap_or(0);
         if party_count >= MAX_EVIDENCE_PER_PARTY {
-            panic!("evidence limit reached for this party");
+            panic_with_error!(env, Error::EvidenceLimitReached);
         }
 
         let count_key = DataKey::EvidenceCount(dispute_id);
@@ -968,13 +970,13 @@ impl DisputeResolutionContract {
             .expect("not initialized");
 
         if arbitrator != stored_arbitrator {
-            panic!("unauthorized: caller is not the arbitrator");
+            panic_with_error!(env, Error::NotArbitrator);
         }
 
         let mut dispute: Dispute = load_dispute(env, dispute_id);
 
         if dispute.status != DisputeStatus::Open {
-            panic!("dispute is not open");
+            panic_with_error!(env, Error::DisputeNotOpen);
         }
 
         // Conflict of interest (SC-207): the arbitrator may not rule on a
@@ -1008,19 +1010,19 @@ impl DisputeResolutionContract {
         let mut dispute: Dispute = load_dispute(&env, dispute_id);
 
         if dispute.status == DisputeStatus::UnderAppeal {
-            panic!("appeal already filed");
+            panic_with_error!(env, Error::AppealAlreadyFiled);
         }
         if dispute.status != DisputeStatus::Appealing {
-            panic!("dispute is not in the appeal window");
+            panic_with_error!(env, Error::NotInAppealWindow);
         }
         if env.ledger().timestamp() > dispute.appeal_deadline {
-            panic!("appeal window has closed");
+            panic_with_error!(env, Error::AppealWindowClosed);
         }
         if caller != dispute.sender
             && caller != dispute.recipient
             && dispute_agent(&env, dispute_id) != Some(caller.clone())
         {
-            panic!("caller is not a party to this dispute");
+            panic_with_error!(env, Error::NotParty);
         }
 
         dispute.status = DisputeStatus::UnderAppeal;
@@ -1048,10 +1050,10 @@ impl DisputeResolutionContract {
         let dispute: Dispute = load_dispute(&env, dispute_id);
 
         if dispute.status != DisputeStatus::Appealing {
-            panic!("dispute is not awaiting finalization");
+            panic_with_error!(env, Error::NotAwaitingFinalization);
         }
         if env.ledger().timestamp() <= dispute.appeal_deadline {
-            panic!("appeal window has not yet closed");
+            panic_with_error!(env, Error::AppealWindowOpen);
         }
 
         let ruling = pending_ruling(&env, &dispute);
@@ -1155,13 +1157,13 @@ impl DisputeResolutionContract {
         };
 
         if super_arbitrator != stored_super {
-            panic!("unauthorized: caller is not the super arbitrator");
+            panic_with_error!(env, Error::NotSuperArbitrator);
         }
 
         let mut dispute: Dispute = load_dispute(env, dispute_id);
 
         if dispute.status != DisputeStatus::UnderAppeal {
-            panic!("dispute is not under appeal");
+            panic_with_error!(env, Error::NotUnderAppeal);
         }
 
         // Conflict of interest (SC-207). A conflicted super-arbitrator is
@@ -1193,16 +1195,16 @@ impl DisputeResolutionContract {
         let pays_agent = payout_confirmed(&env, dispute_id) && agent.is_some();
         if pays_agent {
             if Some(claimant.clone()) != agent {
-                panic!("unauthorized: caller is not the dispute agent");
+                panic_with_error!(env, Error::NotDisputeAgent);
             }
         } else if claimant != dispute.sender {
-            panic!("unauthorized: caller is not the dispute sender");
+            panic_with_error!(env, Error::NotDisputeSender);
         }
         if dispute.status != DisputeStatus::Open {
-            panic!("dispute is not open");
+            panic_with_error!(env, Error::DisputeNotOpen);
         }
         if env.ledger().timestamp() <= dispute.deadline {
-            panic!("resolution deadline has not elapsed");
+            panic_with_error!(env, Error::DeadlineNotElapsed);
         }
 
         let usdc: Address = env
@@ -1271,10 +1273,10 @@ impl DisputeResolutionContract {
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
         if new_fee > 500_000_000 {
-            panic!("filing fee exceeds maximum of 50 USDC");
+            panic_with_error!(env, Error::FilingFeeTooHigh);
         }
         env.storage().persistent().set(&DataKey::FilingFee, &new_fee);
     }
@@ -1284,7 +1286,7 @@ impl DisputeResolutionContract {
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
         env.storage()
             .persistent()
@@ -1397,7 +1399,7 @@ impl DisputeResolutionContract {
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
         env.storage().persistent().set(&DataKey::PendingArbitrator, &new_arbitrator);
     }
@@ -1412,7 +1414,7 @@ impl DisputeResolutionContract {
             .get(&DataKey::PendingArbitrator)
             .expect("no pending arbitrator");
         if new_arbitrator != pending {
-            panic!("caller is not the pending arbitrator");
+            panic_with_error!(env, Error::NotPendingArbitrator);
         }
         env.storage().persistent().set(&DataKey::Arbitrator, &new_arbitrator);
         env.storage().persistent().remove(&DataKey::PendingArbitrator);
@@ -1427,7 +1429,7 @@ impl DisputeResolutionContract {
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
         env.storage().persistent().set(&DataKey::SuperArbitrator, &super_arbitrator);
     }
@@ -1457,7 +1459,7 @@ impl DisputeResolutionContract {
             .or_else(|| env.storage().persistent().get(&DataKey::Admin))
             .expect("not initialized");
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
 
         let dispute: Dispute = load_dispute(&env, dispute_id);
@@ -1465,7 +1467,7 @@ impl DisputeResolutionContract {
             && dispute.status != DisputeStatus::Appealing
             && dispute.status != DisputeStatus::UnderAppeal
         {
-            panic!("dispute is already settled");
+            panic_with_error!(env, Error::DisputeAlreadySettled);
         }
 
         let stored_super: Address = env
@@ -1474,10 +1476,10 @@ impl DisputeResolutionContract {
             .get(&DataKey::SuperArbitrator)
             .expect("super arbitrator not set");
         if !is_party(&env, &dispute, &stored_super) {
-            panic!("super arbitrator is not a party to this dispute");
+            panic_with_error!(env, Error::SuperArbitratorNotParty);
         }
         if is_party(&env, &dispute, &substitute) {
-            panic!("arbitrator is a party to this dispute");
+            panic_with_error!(env, Error::ArbitratorIsParty);
         }
 
         env.storage()
@@ -1504,7 +1506,7 @@ impl DisputeResolutionContract {
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
         env.storage()
             .persistent()
@@ -1588,7 +1590,7 @@ impl DisputeResolutionContract {
             }
         }
         if !is_member {
-            panic!("caller is not a registered panel arbitrator");
+            panic_with_error!(env, Error::NotPanelArbitrator);
         }
 
         // Reject duplicate votes.
@@ -1597,7 +1599,7 @@ impl DisputeResolutionContract {
             .persistent()
             .has(&DataKey::Vote(dispute_id, arbitrator.clone()))
         {
-            panic!("arbitrator has already voted");
+            panic_with_error!(env, Error::AlreadyVoted);
         }
 
         // Dispute must be Open.
@@ -1608,7 +1610,7 @@ impl DisputeResolutionContract {
             .expect("dispute not found");
 
         if dispute.status != DisputeStatus::Open {
-            panic!("dispute is not open");
+            panic_with_error!(env, Error::DisputeNotOpen);
         }
 
         // Conflict of interest (SC-207): a panel member who is the sender,
@@ -1732,7 +1734,7 @@ impl DisputeResolutionContract {
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
 
         let mut panel: Vec<Address> = env
@@ -1742,13 +1744,13 @@ impl DisputeResolutionContract {
             .unwrap_or_else(|| Vec::new(&env));
 
         if panel.len() >= MAX_ARBITRATORS {
-            panic!("arbitrator panel is full (max 7)");
+            panic_with_error!(env, Error::PanelFull);
         }
 
         // Check for duplicates.
         for i in 0..panel.len() {
             if panel.get(i).unwrap() == arbitrator {
-                panic!("arbitrator is already in the panel");
+                panic_with_error!(env, Error::ArbitratorAlreadyInPanel);
             }
         }
 
@@ -1767,7 +1769,7 @@ impl DisputeResolutionContract {
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
 
         let panel: Vec<Address> = env
@@ -1788,7 +1790,7 @@ impl DisputeResolutionContract {
         }
 
         if !found {
-            panic!("arbitrator not found in panel");
+            panic_with_error!(env, Error::ArbitratorNotInPanel);
         }
 
         env.storage().persistent().set(&DataKey::Arbitrators, &new_panel);
@@ -1803,10 +1805,10 @@ impl DisputeResolutionContract {
         admin.require_auth();
         let stored_admin: Address = env.storage().persistent().get(&DataKey::Admin).unwrap();
         if admin != stored_admin {
-            panic!("unauthorized: caller is not admin");
+            panic_with_error!(env, Error::NotAdmin);
         }
         if quorum_bps == 0 || quorum_bps > 10_000 {
-            panic!("quorum_bps must be between 1 and 10000");
+            panic_with_error!(env, Error::InvalidQuorum);
         }
         env.storage().persistent().set(&DataKey::QuorumBps, &quorum_bps);
     }
