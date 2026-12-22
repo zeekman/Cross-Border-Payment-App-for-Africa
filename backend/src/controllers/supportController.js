@@ -5,6 +5,7 @@ const audit = require('../services/audit');
 const logger = require('../utils/logger');
 const { persistAndBroadcast } = require('../services/notificationInbox');
 const { enqueueEmail, escapeHtml } = require('../services/email');
+const { parsePagination, buildKeysetWhere, formatPage } = require('../utils/pagination');
 
 const VALID_TYPES = ['wrong_address', 'wrong_amount', 'failed_deducted', 'other'];
 const VALID_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
