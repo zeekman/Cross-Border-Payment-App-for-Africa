@@ -239,7 +239,6 @@ router.post(
 router.post(
   '/verify-pin',
   authMiddleware,
-  (req, res, next) => secondFactorLimiter(req, res, next),
   secondFactorLimiter,
   [body('pin').matches(/^\d{4,6}$/).withMessage('PIN must be 4-6 digits')],
   validate,
@@ -299,22 +298,11 @@ router.post(
 );
 
 router.get('/2fa/backup-codes/count', authMiddleware, getBackupCodeCount);
-const rateLimit = require('express-rate-limit');
 const {
   getPinPolicy,
   webauthnStepUpOptions,
   webauthnStepUpVerify,
 } = require('../controllers/securityController');
-
-// Second-factor limiter: protects PIN / WebAuthn step-up endpoints from brute force.
-const secondFactorLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: parseInt(process.env.SECOND_FACTOR_RATE_LIMIT, 10) || 10,
-  keyGenerator: (req) => req.user?.userId || req.ip,
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
 
 /**
  * @openapi
