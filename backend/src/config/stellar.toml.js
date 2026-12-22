@@ -5,6 +5,8 @@ module.exports = function generateStellarToml() {
     : 'Public Global Stellar Network ; September 2015';
   const domain = process.env.FEDERATION_DOMAIN || 'afripay.com';
   const horizonUrl = process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org';
+  const quoteServerEnabled = process.env.SEP38_ENABLED !== 'false';
+  const quoteServerUrl = process.env.ANCHOR_QUOTE_SERVER || `https://${domain}/api/sep38`;
   const webAuthDomain = process.env.SEP10_WEB_AUTH_DOMAIN || process.env.SEP10_HOME_DOMAIN || 'afripay.app';
   const webAuthEndpoint = process.env.SEP10_WEB_AUTH_ENDPOINT || `https://${webAuthDomain}/api/sep10/challenge`;
   let signingKey = process.env.SEP10_SIGNING_KEY || '';
@@ -18,6 +20,7 @@ module.exports = function generateStellarToml() {
 FEDERATION_SERVER = "https://${domain}/api/payments/resolve-federation?q={q}&type={type}"
 HORIZON_SERVER = "${horizonUrl}"
 NETWORK_PASSPHRASE = "${networkPassphrase}"
+${quoteServerEnabled ? `ANCHOR_QUOTE_SERVER = "${quoteServerUrl}"\n` : ''}
 WEB_AUTH_ENDPOINT = "${webAuthEndpoint}"
 SIGNING_KEY = "${signingKey}"
 

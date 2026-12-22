@@ -6,6 +6,7 @@ const cookieParser = require('cookie-parser');
 const Sentry = require('@sentry/node');
 
 const requestId = require('./middleware/requestId');
+const { tracingMiddleware } = require('./utils/tracing');
 const { isSorobanError, toApiError } = require('./utils/sorobanErrors');
 const metricsMiddleware = require('./middleware/metricsMiddleware');
 const errorHandler = require('./middleware/errorHandler');
@@ -74,6 +75,7 @@ app.use((req, res, next) => {
   req.logger = logger.child({ requestId: req.requestId });
   next();
 });
+app.use(tracingMiddleware);
 app.use(metricsMiddleware);
 app.use(cookieParser());
 app.use((req, res, next) => {
@@ -332,10 +334,14 @@ const swaggerOptions = {
     }
   },
   apis: [path.join(__dirname, 'routes/*.js'), path.join(__dirname, 'app.js')]
-  apis: ['./src/routes/*.js']
 };
 
 const specs = swaggerJsdoc(swaggerOptions);
+
+// Exposed so tests can validate the generated spec and check route coverage
+// without booting the HTTP server.
+app.locals.swaggerSpec = specs;
+app.locals.swaggerOptions = swaggerOptions;
 
 app.use('/api/docs', (req, res, next) => {
   res.removeHeader('Content-Security-Policy');
