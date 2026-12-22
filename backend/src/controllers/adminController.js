@@ -1429,6 +1429,155 @@ async function updateTransactionMonitoringCase(req, res, next) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Referral Fraud Review Queue (#1680)
+// ---------------------------------------------------------------------------
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * GET /api/admin/referral-reviews
+ * Lists referral rewards held in `pending_review`, including the linked
+ * accounts, the shared abuse signals that triggered the hold, and amounts.
+ */
+async function listPendingReferralReviews(req, res, next) {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, parseInt(req.query.limit, 10) || 20);
+    const offset = (page - 1) * limit;
+
+    const { rows: countRows } = await db.query(
+      `SELECT COUNT(*) AS count FROM referral_rewards WHERE status = 'pending_review'`
+    );
+    const total = parseInt(countRows[0].count, 10);
+
+    const { rows } = await db.query(
+      `SELECT rr.id,
+              rr.referrer_id,
+              rr.referee_id,
+              rr.amount,
+              rr.asset,
+              rr.status,
+              rr.created_at,
+              rr.review_expires_at,
+              rr.review_reasons,
+              rr.review_score,
+              rr.review_signals,
+              referrer.email AS referrer_email,
+              referrer.full_name AS referrer_name,
+              referee.email AS referee_email,
+              referee.full_name AS referee_name
+       FROM referral_rewards rr
+       LEFT JOIN users referrer ON referrer.id = rr.referrer_id
+       LEFT JOIN users referee ON referee.id = rr.referee_id
+       WHERE rr.status = 'pending_review'
+       ORDER BY rr.created_at ASC
+       LIMIT $1 OFFSET $2`,
+      [limit, offset]
+    );
+
+    res.json({ data: rows, total, page, limit });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/admin/referral-reviews/:id/approve
+ * Approves a held referral reward and releases it for payout.
+ */
+async function approveReferralReview(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ error: 'Invalid referral reward id' });
+    }
+
+    const { rows } = await db.query(
+      `UPDATE referral_rewards
+       SET status = 'approved',
+           reviewed_by = $2,
+           reviewed_at = NOW(),
+           review_expires_at = NULL
+       WHERE id = $1 AND status = 'pending_review'
+       RETURNING *`,
+      [id, req.user.userId]
+    );
+
+    if (!rows[0]) {
+      return res.status(404).json({ error: 'Pending referral review not found' });
+    }
+
+    await audit.auditLog(req, 'referral_review_approved', {
+      type: 'referral_reward',
+      id,
+      oldValue: { status: 'pending_review' },
+      newValue: {
+        status: 'approved',
+        referrer_id: rows[0].referrer_id,
+        referee_id: rows[0].referee_id,
+        amount: rows[0].amount,
+        asset: rows[0].asset,
+      },
+    });
+
+    res.json({ message: 'Referral reward approved', reward: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/admin/referral-reviews/:id/reject
+ * Rejects a held referral reward. A non-empty `reason` is required.
+ */
+async function rejectReferralReview(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ error: 'Invalid referral reward id' });
+    }
+
+    const { reason } = req.body || {};
+    if (!reason || typeof reason !== 'string' || !reason.trim()) {
+      return res.status(400).json({ error: 'A non-empty reason is required to reject a referral reward' });
+    }
+
+    const { rows } = await db.query(
+      `UPDATE referral_rewards
+       SET status = 'rejected',
+           review_reason = $3,
+           reviewed_by = $2,
+           reviewed_at = NOW(),
+           review_expires_at = NULL
+       WHERE id = $1 AND status = 'pending_review'
+       RETURNING *`,
+      [id, req.user.userId, reason.trim()]
+    );
+
+    if (!rows[0]) {
+      return res.status(404).json({ error: 'Pending referral review not found' });
+    }
+
+    await audit.auditLog(req, 'referral_review_rejected', {
+      type: 'referral_reward',
+      id,
+      oldValue: { status: 'pending_review' },
+      newValue: {
+        status: 'rejected',
+        reason: reason.trim(),
+        referrer_id: rows[0].referrer_id,
+        referee_id: rows[0].referee_id,
+        amount: rows[0].amount,
+        asset: rows[0].asset,
+      },
+    });
+
+    res.json({ message: 'Referral reward rejected', reward: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   getStats,
   getUsers,
@@ -1468,4 +1617,8 @@ module.exports = {
   saveCorridorConfig,
   getTransactionMonitoringCases,
   updateTransactionMonitoringCase,
+  // #1680
+  listPendingReferralReviews,
+  approveReferralReview,
+  rejectReferralReview,
 };

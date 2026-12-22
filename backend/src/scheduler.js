@@ -22,6 +22,7 @@ const { cleanupOldNotifications } = require('./jobs/cleanupOldNotifications');
 const { checkKycDocumentExpiry } = require('./jobs/kycExpiryJob');
 const { runKycDocumentRetention } = require('./jobs/kycDocumentRetentionJob');
 const { reconcileTransactionConfirmations } = require('./jobs/transactionConfirmationJob');
+const { expirePendingReferralRewards } = require('./services/referralRewardService');
 
 // Configurable cron expressions — fall back to sensible defaults
 const PAYMENTS_CRON             = process.env.CRON_SCHEDULED_PAYMENTS   || '* * * * *';
@@ -36,6 +37,7 @@ const FEE_CONFIG_ACTIVATE_CRON  = process.env.CRON_FEE_CONFIG_ACTIVATE  || '* * 
 const NOTIFICATION_CLEANUP_CRON = process.env.CRON_NOTIFICATION_CLEANUP || '0 2 * * *';
 const FEE_CONFIG_REMINDER_CRON  = process.env.CRON_FEE_CONFIG_REMINDER  || '0 * * * *';
 const TX_CONFIRMATION_CRON      = process.env.CRON_TX_CONFIRMATION_RECONCILIATION || '* * * * *';
+const REFERRAL_REWARD_EXPIRY_CRON = process.env.CRON_REFERRAL_REWARD_EXPIRY || '0 * * * *';
 
 // BE-221: when Redis is unavailable, jobs only run unlocked if explicitly allowed.
 // Defaults to true outside production (single-instance dev), false in production.
@@ -180,6 +182,7 @@ function startScheduler() {
   register('remindScheduledFeeConfigs', FEE_CONFIG_REMINDER_CRON, remindScheduledFeeConfigs);
   register('cleanupOldNotifications', NOTIFICATION_CLEANUP_CRON, cleanupOldNotifications);
   register('transactionConfirmationReconciliation', TX_CONFIRMATION_CRON, reconcileTransactionConfirmations, { lockTtlMs: 55 * 1000 });
+  register('expirePendingReferralRewards', REFERRAL_REWARD_EXPIRY_CRON, expirePendingReferralRewards);
 }
 
 function stopScheduler() {

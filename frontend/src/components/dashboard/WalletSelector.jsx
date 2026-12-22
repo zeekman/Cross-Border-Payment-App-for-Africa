@@ -1,9 +1,12 @@
 import { Plus, Wallet, ChevronDown } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { truncateAddress } from '../../utils/currency';
 
 const MAX_WALLETS = 5;
 
 export default function WalletSelector({ wallets, activeWalletId, setActiveWalletId, showWalletDropdown, setShowWalletDropdown, creatingWallet, newWalletLabel, setNewWalletLabel, showCreateForm, setShowCreateForm, wallet, handleCreateWallet, walletUnavailable }) {
+  const { t } = useTranslation();
+
   return (
     <>
       {/* Wallet Selector */}
@@ -111,7 +114,7 @@ export default function WalletSelector({ wallets, activeWalletId, setActiveWalle
 
             {wallets.length >= MAX_WALLETS && (
               <div className="border-t border-gray-700 px-4 py-3 text-xs text-gray-500 text-center">
-                Maximum {MAX_WALLETS} wallets reached
+                {t('wallet.maxWalletsReached', { max: MAX_WALLETS })}
               </div>
             )}
           </div>
