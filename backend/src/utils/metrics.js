@@ -72,6 +72,14 @@ const afripayHorizonDuration = new client.Histogram({
   registers: [registry],
 });
 
+// KYC attestation reconciliation (issue #1664): DB vs on-chain divergence counts.
+const kycMismatchTotal = new client.Counter({
+  name: 'kyc_mismatch_total',
+  help: 'KYC DB vs on-chain attestation mismatches detected, by divergence type',
+  labelNames: ['type'],
+  registers: [registry],
+});
+
 const activeUsers = new client.Gauge({
   name: 'afripay_active_users',
   help: 'Users with sessions active in last 5 minutes',
