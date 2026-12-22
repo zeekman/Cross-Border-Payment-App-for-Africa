@@ -42,6 +42,27 @@ const priceOracleFetchTotal = new client.Counter({
   registers: [registry],
 });
 
+const priceAgeSeconds = new client.Gauge({
+  name: 'price_age_seconds',
+  help: 'Age in seconds of the price rate currently served',
+  labelNames: ['source'],
+  registers: [registry],
+});
+
+const priceSourceInfo = new client.Gauge({
+  name: 'price_source_info',
+  help: 'Currently active price source (value is always 1)',
+  labelNames: ['source'],
+  registers: [registry],
+});
+
+const priceOutlierRejectedTotal = new client.Counter({
+  name: 'price_outlier_rejected_total',
+  help: 'Price updates rejected by the outlier/jump guard',
+  labelNames: ['source'],
+  registers: [registry],
+});
+
 const anchorPollDuration = new client.Histogram({
   name: 'anchor_poll_duration_seconds',
   help: 'Anchor transaction-status poll duration in seconds, per anchor',
@@ -341,6 +362,9 @@ module.exports = {
   referralReviewsTotal,
   referralReviewApprovalRate,
   priceOracleFetchTotal,
+  priceAgeSeconds,
+  priceSourceInfo,
+  priceOutlierRejectedTotal,
   registry,
   redisUp,
   httpRequestDuration,
