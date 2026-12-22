@@ -118,6 +118,69 @@ fn test_vault_records_survive_ttl_expiry_after_activity() {
 }
 
 #[test]
+fn test_max_lock_bound_vault_survives_ttl_and_withdraws_after_unlock() {
+    // #1611: a vault whose `unlock_time` sits at the maximum lock bound must
+    // remain readable and withdrawable after the lock expires, as long as the
+    // record is kept alive by periodic `accrue_interest` / `extend_ttl` calls.
+    let (env, client, admin, usdc_id) = setup();
+    let max_secs: u64 = 365 * 24 * 60 * 60; // one year
+    client.update_lock_bounds(&admin, &1_000, &max_secs);
+    client.set_interest_rate(&admin, &500u32);
+
+    let user = Address::generate(&env);
+    let amount = 1_000_0000000i128;
+    let unlock_time = env.ledger().timestamp() + max_secs;
+
+    mint_usdc(&env, &usdc_id, &admin, &user, amount);
+    let id = client.deposit(&user, &amount, &unlock_time);
+    assert_eq!(client.get_unlock_time(&user, &id), Some(unlock_time));
+
+    // Simulate a long-lived vault: repeatedly jump past the default entry TTL
+    // and keep the record alive with periodic touches (no manual restore).
+    let step = 100_000u64;
+    let mut elapsed = 0u64;
+    while elapsed < max_secs {
+        env.ledger().set_sequence_number(env.ledger().sequence() + step);
+        env.ledger().with_mut(|li| li.timestamp += step);
+        elapsed += step;
+        client.accrue_interest(&user, &id);
+        client.extend_ttl(&user, &id);
+    }
+
+    // The vault record is still intact after the lock expires.
+    env.ledger().set_timestamp(unlock_time + 1);
+    let vault = client.get_vault(&user, &id).expect("vault archived");
+    assert_eq!(vault.balance, amount);
+
+    client.withdraw(&user, &id, &amount);
+    assert_eq!(client.get_balance(&user), 0);
+    assert_eq!(client.get_vault(&user, &id), None);
+    assert!(TokenClient::new(&env, &usdc_id).balance(&user) >= amount);
+}
+
+#[test]
+fn test_extend_ttl_keeps_vault_readable_past_default_ttl() {
+    // #1611: calling the public `extend_ttl` helper keeps a persistent vault
+    // entry alive without any other activity.
+    let (env, client, admin, usdc_id) = setup();
+    let user = Address::generate(&env);
+    let amount = 1_000_0000000i128;
+    let unlock_time = env.ledger().timestamp() + 86_400;
+
+    mint_usdc(&env, &usdc_id, &admin, &user, amount);
+    let id = client.deposit(&user, &amount, &unlock_time);
+
+    for _ in 0..3 {
+        env.ledger().set_sequence_number(env.ledger().sequence() + 100_000);
+        client.extend_ttl(&user, &id);
+    }
+
+    let vault = client.get_vault(&user, &id).expect("vault archived");
+    assert_eq!(vault.balance, amount);
+    assert_eq!(client.get_unlock_time(&user, &id), Some(unlock_time));
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #2)")]
 fn test_double_initialize() {
     let (_, client, admin, usdc_id) = setup();

@@ -36,6 +36,23 @@ For deployments that still hold data in the old layout, a one-time admin-only `m
 
 `migrate` is idempotent and intended to be run **once** immediately after upgrading the contract; after it completes, no legacy keys remain and all reads are served from `TieredAttestation`. See `src/test.rs` for a migration test that seeds old-layout data and verifies reads after `migrate`.
 
+## Storage & TTL
+
+All per-record keys are **persistent** storage; only the admin configuration lives in instance storage. Every persistent write is followed by an `extend_ttl` call so records stay alive well past their original TTL, and `extend_ttl(user, tier)` is a public helper anyone can call to keep a record alive without re-attesting.
+
+| Key | Storage type | TTL policy |
+| --- | --- | --- |
+| `DataKey::Admin` | Instance | Bumped on every admin-gated entry point (`bump_instance`) |
+| `DataKey::TieredAttestation(user, tier)` | Persistent | Threshold `TTL_THRESHOLD` (30 days), extend-to `TTL_EXTEND_TO` (60 days); extended on every `attest` / `renew` / `revoke` write and on `extend_ttl` |
+| `DataKey::Attestation(user)` (legacy) | Persistent | Read-only during `migrate`; deleted by `migrate`, never written |
+| `DataKey::AttestationByTier(user, tier)` (legacy) | Persistent | Read-only during `migrate`; deleted by `migrate`, never written |
+
+Notes:
+
+- Attestation records are long-lived (KYC validity can span months), so the extend-to window is deliberately longer than the attestation expiry window; a record touched within the TTL window survives past its original TTL.
+- Reads of `TieredAttestation` do not extend TTL (to keep `is_verified` cheap for cross-contract callers); callers that need to keep a record alive should call `extend_ttl(user, tier)`.
+- If a record is archived, it must be restored before it can be read or extended again.
+
 ## Events (Issue #1455)
 
 Events are structured `#[contracttype]` payloads with the user in the topics so indexers can filter by user without decoding every payload. Payloads carry everything needed to rebuild an `Attestation` without follow-up RPC reads (important for backfills and for entries that have since been archived).

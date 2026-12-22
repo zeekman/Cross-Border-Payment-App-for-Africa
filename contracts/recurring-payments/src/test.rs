@@ -1202,6 +1202,36 @@ fn test_schedule_readable_after_ttl_advance() {
     assert_eq!(s.sender, sender);
     assert_eq!(s.executions_completed, 1);
     assert_eq!(client.get_user_schedules(&sender, &0, &50).len(), 1);
+}
+
+/// A schedule touched within its TTL window must survive past the original
+/// TTL: each write/read bumps the persistent entry, so advancing the ledger
+/// sequence by less than the extended TTL keeps the record readable.
+#[test]
+fn test_schedule_survives_past_original_ttl_after_bumps() {
+    let (env, contract_id, token_id, sender, recipient, executor, _) = setup();
+    let client = RecurringPaymentsContractClient::new(&env, &contract_id);
+    let id = create(&client, &token_id, &sender, &recipient, 100_0000000, 86400);
+
+    // Advance past the default (un-bumped) entry TTL, then touch the record.
+    let start = env.ledger().sequence();
+    env.ledger().set_sequence_number(start + 5_000_000);
+
+    advance_time(&env, 86400);
+    client.execute_payment(&executor, &id);
+
+    // The bump performed by the write must keep the schedule alive for a
+    // further stretch of ledgers beyond the original TTL.
+    let after_bump = env.ledger().sequence();
+    env.ledger().set_sequence_number(after_bump + 1_000_000);
+
+    let s = client.get_schedule(&id);
+    assert_eq!(s.sender, sender);
+    assert_eq!(s.recipient, recipient);
+    assert_eq!(s.executions_completed, 1);
+    assert_eq!(client.get_user_schedules(&sender, &0, &50).len(), 1);
+}
+
 // ── Admin rotation (SC-190) ──────────────────────────────────────────────────
 
 #[test]

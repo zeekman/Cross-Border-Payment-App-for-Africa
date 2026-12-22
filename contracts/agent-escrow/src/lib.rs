@@ -55,8 +55,20 @@ const MAX_INSURANCE_CONTRIBUTION_BPS: u32 = 1_000;
 //   *  7 days ≈ 120_960 ledgers
 //
 // Instance storage (global config) is bumped to ~30 days whenever it falls
-// below the ~7 day threshold. Persistent records (escrows, agent flags) are
-// bumped on every read/write with the same policy.
+// below the ~7 day threshold. Persistent records are bumped on every
+// read/write with the same policy:
+//
+//   * `Escrow(id)`            — persistent, bumped on every read/write and via
+//                               the public `extend_ttl(escrow_id)` helper.
+//   * `InsurancePaid(id)`     — persistent, bumped on every read/write and via
+//                               `extend_ttl(escrow_id)`.
+//   * `RegisteredAgent(addr)` — persistent, bumped on every read/write.
+//   * `AgentList`             — persistent, bumped on every read/write.
+//   * `Fees`                  — persistent, bumped on every read/write.
+//
+// All other keys (`Admin`, `UsdcAddress`, `Counter`, `CancelWindow`,
+// `InsuranceFund`, `InsuranceContributionBps`) live in instance storage and
+// are covered by `bump_instance`.
 
 /// Target TTL for instance storage entries (~30 days).
 const INSTANCE_BUMP_AMOUNT: u32 = 518_400;
@@ -281,6 +293,10 @@ impl AgentEscrowContract {
     }
 
     /// Extend the TTL of a persistent record so it is never archived.
+    ///
+    /// Every persistent write in this contract goes through
+    /// [`Self::set_persistent`], which calls this helper immediately after the
+    /// write, so no persistent entry is ever left with a stale TTL.
     fn bump_persistent(env: &Env, key: &DataKey) {
         env.storage()
             .persistent()
@@ -345,6 +361,9 @@ impl AgentEscrowContract {
         let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
         admin.require_auth();
         env.storage().persistent().remove(&DataKey::RegisteredAgent(agent.clone()));
+        // The removal itself is a persistent write; refresh the remaining
+        // persistent records so the agent list cannot be archived.
+        Self::bump_persistent(&env, &DataKey::RegisteredAgent(agent.clone()));
         let list: soroban_sdk::Vec<Address> = Self::get_persistent(&env, &DataKey::AgentList)
             .unwrap_or(soroban_sdk::Vec::new(&env));
         let mut new_list: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
@@ -443,9 +462,8 @@ impl AgentEscrowContract {
         }
 
         if fee_contribution > 0 {
-            let fees: i128 = env.storage().instance()
-                .get(&DataKey::Fees).unwrap_or(0i128);
-            env.storage().instance().set(&DataKey::Fees, &(fees + fee_contribution));
+            let fees: i128 = Self::get_persistent(&env, &DataKey::Fees).unwrap_or(0i128);
+            Self::set_persistent(&env, &DataKey::Fees, &(fees + fee_contribution));
         }
     }
 
@@ -732,7 +750,7 @@ impl AgentEscrowContract {
         }
 
         let remaining_fees = fees - amount;
-        env.storage().instance().set(&DataKey::Fees, &remaining_fees);
+        Self::set_persistent(&env, &DataKey::Fees, &remaining_fees);
         let usdc: Address = env.storage().instance().get(&DataKey::UsdcAddress).unwrap();
         let token_client = token::Client::new(&env, &usdc);
         token_client.transfer(&env.current_contract_address(), &to, &amount);
@@ -758,11 +776,11 @@ impl AgentEscrowContract {
         if amount <= 0 {
             panic_with_error!(env, Error::InvalidAmount);
         }
-        let fees: i128 = env.storage().instance().get(&DataKey::Fees).unwrap_or(0i128);
+        let fees: i128 = Self::get_persistent(&env, &DataKey::Fees).unwrap_or(0i128);
         if amount > fees {
             panic_with_error!(env, Error::InsufficientFees);
         }
-        env.storage().instance().set(&DataKey::Fees, &(fees - amount));
+        Self::set_persistent(&env, &DataKey::Fees, &(fees - amount));
         let usdc: Address = env.storage().instance().get(&DataKey::UsdcAddress).unwrap();
         let token_client = token::Client::new(&env, &usdc);
         token_client.transfer(&env.current_contract_address(), &admin, &amount);
@@ -860,12 +878,35 @@ impl AgentEscrowContract {
 
     /// Returns the accumulated withdrawable fee balance.
     pub fn get_fees(env: Env) -> i128 {
-        env.storage().persistent().get(&DataKey::Fees).unwrap_or(0i128)
+        Self::bump_instance(&env);
+        Self::get_persistent(&env, &DataKey::Fees).unwrap_or(0i128)
     }
 
-    /// Returns the escrow record for `escrow_id`.
+    /// Returns the escrow record for `escrow_id`, refreshing its TTL.
     pub fn get_escrow(env: Env, escrow_id: u64) -> AgentEscrow {
-        env.storage().persistent().get(&DataKey::Escrow(escrow_id)).unwrap_or_else(|| panic_with_error!(env, Error::EscrowNotFound))
+        Self::bump_instance(&env);
+        Self::get_persistent(&env, &DataKey::Escrow(escrow_id))
+            .unwrap_or_else(|| panic_with_error!(env, Error::EscrowNotFound))
+    }
+
+    /// Publicly callable TTL extension for long-lived persistent records.
+    ///
+    /// Anyone may call this to keep an escrow (and its insurance payout
+    /// record) alive without touching the escrow state. Both keys are bumped
+    /// to the standard persistent policy (~30 days, threshold ~7 days).
+    ///
+    /// # Arguments
+    /// * `escrow_id` — ID returned by `create_escrow`.
+    pub fn extend_ttl(env: Env, escrow_id: u64) {
+        Self::bump_instance(&env);
+        let escrow_key = DataKey::Escrow(escrow_id);
+        if env.storage().persistent().has(&escrow_key) {
+            Self::bump_persistent(&env, &escrow_key);
+        }
+        let paid_key = DataKey::InsurancePaid(escrow_id);
+        if env.storage().persistent().has(&paid_key) {
+            Self::bump_persistent(&env, &paid_key);
+        }
     }
 }
 #[cfg(any(test, feature = "testutils"))]

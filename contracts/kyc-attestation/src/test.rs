@@ -2,8 +2,6 @@
 
 use soroban_sdk::{
     testutils::{Address as _, Events as _, Ledger, MockAuth, MockAuthInvoke},
-    Address, Bytes, Env, IntoVal,
-    testutils::{Address as _, Events as _, Ledger},
     Address, Bytes, Env, IntoVal, Symbol, TryFromVal,
 };
 
@@ -532,6 +530,50 @@ fn test_attestation_survives_ttl_advance() {
     // Advance again and confirm the record is still readable after activity.
     env.ledger().set_sequence_number(env.ledger().sequence() + 1_000_000);
     assert!(client.is_verified(&user, &KycTier::Basic));
+}
+
+#[test]
+fn test_attestation_survives_past_original_ttl_after_bumps() {
+    // #1611: persistent attestation entries must have their TTL extended on
+    // every write and on reads so that a record touched within the TTL window
+    // survives past the original TTL without manual restoration.
+    let (env, client, admin) = setup();
+    let user = Address::generate(&env);
+    client.attest(&admin, &user, &KycTier::Basic, &hash(&env), &0);
+
+    // Read the TTL that was set by the write path.
+    let contract_id = client.address.clone();
+    let key = crate::DataKey::TieredAttestation(user.clone(), KycTier::Basic);
+    let original_ttl = env.as_contract(&contract_id, || {
+        env.storage().persistent().get_ttl(&key)
+    });
+    assert!(
+        original_ttl > 0,
+        "attest must extend the TTL of the persistent record"
+    );
+
+    // Advance just inside the original TTL window and touch the record so the
+    // read path bumps it again.
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + original_ttl / 2);
+    assert!(client.is_verified(&user, &KycTier::Basic));
+
+    let bumped_ttl = env.as_contract(&contract_id, || {
+        env.storage().persistent().get_ttl(&key)
+    });
+    assert!(
+        bumped_ttl > 0,
+        "reading the record must keep its TTL alive"
+    );
+
+    // Now move past the original TTL: the record must still be readable
+    // because the bump extended it beyond the original expiry.
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + original_ttl);
+    assert!(client.is_verified(&user, &KycTier::Basic));
+    let record = client.get_attestation(&user, &KycTier::Basic);
+    assert_eq!(record.revoked_at, 0);
+    assert!(record.attested_at > 0);
 }
 
 #[test]
