@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { to: '/admin/audit-log', label: 'Audit log' },
   { to: '/admin/geo-denials', label: 'Geo denials' },
   { to: '/admin/support', label: 'Support' },
+  { to: '/admin/approvals', label: 'Approvals' },
 ];
 
 function isAdminUser(user) {
