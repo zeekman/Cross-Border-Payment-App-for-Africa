@@ -449,9 +449,7 @@ impl FeeDistributorContract {
             panic!("token not on fee allow-list");
         }
 
-        if env.storage().instance().get(&DataKey::Paused).unwrap_or(false) {
-            panic!("Contract is paused");
-        }
+        afripay_governance::require_not_paused(&env);
 
         depositor.require_auth();
 
@@ -519,9 +517,7 @@ impl FeeDistributorContract {
     /// Panics while the contract is paused.
     pub fn withdraw_fees(env: Env, admin: Address, token: Address, amount: i128) {
         bump_instance(&env);
-        if env.storage().instance().get(&DataKey::Paused).unwrap_or(false) {
-            panic!("Contract is paused");
-        }
+        afripay_governance::require_not_paused(&env);
 
         let stored_admin: Address = env
             .storage()
@@ -595,9 +591,7 @@ impl FeeDistributorContract {
         recipients: Vec<(Address, i128)>,
     ) {
         bump_instance(&env);
-        if env.storage().instance().get(&DataKey::Paused).unwrap_or(false) {
-            panic!("Contract is paused");
-        }
+        afripay_governance::require_not_paused(&env);
 
         let stored_admin: Address = env
             .storage()
@@ -752,14 +746,13 @@ impl FeeDistributorContract {
     /// # Arguments
     /// * `start` — 0-based index into the raw `TokenList`.
     /// * `limit` — Maximum tokens to examine in this call (capped at 100).
-    pub fn get_all_accumulated_fees(env: Env, start: u32, limit: u32) -> Vec<(Address, i128)> {
-        bump_instance(&env);
     pub fn get_all_accumulated_fees(
         env: Env,
         start: u32,
         limit: u32,
     ) -> Vec<(Address, i128, bool)> {
-        let cap: u32 = if limit > 100 { 100 } else { limit };
+        bump_instance(&env);
+        let cap: u32 = afripay_types::clamp_limit(limit);
         let list: Vec<Address> = env
             .storage()
             .instance()
@@ -775,7 +768,6 @@ impl FeeDistributorContract {
             let bal: i128 = env.storage().persistent().get(&key).unwrap_or(0);
             if bal > 0 {
                 bump_persistent(&env, &key);
-                result.push_back((token, bal));
                 let is_active = is_registered(&env, &token);
                 result.push_back((token, bal, is_active));
             }
@@ -832,6 +824,25 @@ impl FeeDistributorContract {
 
 /* … truncated 8814 chars — edit only what you need near the top … */
 
+        let old_split_bps: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SplitBps)
+            .unwrap_or(0);
+        env.storage()
+            .instance()
+            .set(&DataKey::SplitBps, &new_split_bps);
+
+        env.events().publish(
+            (Symbol::new(&env, "SplitUpdated"), admin.clone()),
+            EvtSplitUpdated {
+                old_split_bps,
+                new_split_bps,
+            },
+        );
+    }
+}
+
 // SC-214: this contract implements its interface from `afripay-types`, so the
 // compiler checks the exported signature against the one consumers call.
 // Changing the entry point without updating the shared trait breaks this build;
@@ -850,209 +861,3 @@ impl afripay_types::FeeDistributorInterface for FeeDistributorContract {
 
 mod governance;
 pub use governance::{CONTRACT_VERSION, UPGRADE_TIMELOCK_SECS};
-        let old_split_bps: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::SplitBps)
-            .unwrap_or(0);
-        env.storage()
-            .instance()
-            .set(&DataKey::SplitBps, &new_split_bps);
-
-        env.events().publish(
-            (Symbol::new(&env, "SplitUpdated"), admin.clone()),
-            EvtSplitUpdated {
-                old_split_bps,
-                new_split_bps,
-            },
-        );
-    }
-
-    /// Pause the contract. Admin only.
-    pub fn pause(env: Env, admin: Address) {
-        bump_instance(&env);
-        let stored_admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .expect("not initialized");
-        if admin != stored_admin {
-            panic!("unauthorized");
-        }
-        admin.require_auth();
-
-        env.storage().instance().set(&DataKey::Paused, &true);
-
-        env.events().publish(
-            (Symbol::new(&env, "ContractPaused"), admin.clone()),
-            EvtContractPaused {
-                admin,
-                paused_at: env.ledger().timestamp(),
-            },
-        );
-    }
-
-    /// Unpause the contract. Admin only.
-    pub fn unpause(env: Env, admin: Address) {
-        bump_instance(&env);
-        let stored_admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .expect("not initialized");
-        if admin != stored_admin {
-            panic!("unauthorized");
-        }
-        admin.require_auth();
-
-        env.storage().instance().set(&DataKey::Paused, &false);
-
-        env.events().publish(
-            (Symbol::new(&env, "ContractUnpaused"), admin.clone()),
-            EvtContractUnpaused {
-                admin,
-                unpaused_at: env.ledger().timestamp(),
-            },
-        );
-    }
-
-    /// Whether the contract is currently paused.
-    pub fn is_paused(env: Env) -> bool {
-        bump_instance(&env);
-        env.storage().instance().get(&DataKey::Paused).unwrap_or(false)
-    }
-
-    // ── Two-step admin rotation (SC-190) ──────────────────────────────────────
-    //
-    // The admin key controls fee withdrawal, agent-pool distribution, the split
-    // ratio, the fee-token allow-list and pause/unpause.  A lost or compromised
-    // key must therefore be recoverable.  Rotation is two-step and timelocked:
-    //
-    //   1. `propose_admin(admin, new_admin)` — current admin auth; stores the
-    //      pending admin with an ETA of `ADMIN_ROTATION_DELAY_SECS` in the
-    //      future and emits `AdminProposed`.
-    //   2. `accept_admin(new_admin)` — new admin auth, only after the ETA;
-    //      swaps `Admin` and emits `AdminChanged { old, new }`.
-    //
-    // `cancel_admin_proposal(admin)` lets the current admin abort a pending
-    // rotation (e.g. if the proposal was made with a mistyped address).
-    //
-    // RECOMMENDATION: the admin should be a multisig account (or the
-    // `multisig-approval` contract) so that no single key can rotate or use the
-    // admin privileges.
-
-    /// Propose `new_admin` as the next admin. Current admin only.
-    ///
-    /// Stores the pending admin with an ETA of `ADMIN_ROTATION_DELAY_SECS` from
-    /// now.  Re-proposing overwrites any existing pending proposal and resets
-    /// the ETA.  Emits `AdminProposed`.
-    pub fn propose_admin(env: Env, admin: Address, new_admin: Address) {
-        let stored_admin: Address = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Admin)
-            .expect("not initialized");
-        if admin != stored_admin {
-            panic!("unauthorized");
-        }
-        admin.require_auth();
-
-        if new_admin == stored_admin {
-            panic!("new admin is current admin");
-        }
-
-        let eta: u64 = env
-            .ledger()
-            .timestamp()
-            .saturating_add(ADMIN_ROTATION_DELAY_SECS);
-        env.storage()
-            .persistent()
-            .set(&DataKey::PendingAdmin, &new_admin);
-        env.storage().persistent().set(&DataKey::PendingAdminEta, &eta);
-
-        env.events().publish(
-            (Symbol::new(&env, "AdminProposed"), admin.clone()),
-            EvtAdminProposed {
-                admin,
-                new_admin,
-                eta,
-            },
-        );
-    }
-
-    /// Accept a pending admin rotation. New admin only, after the ETA.
-    ///
-    /// Requires `new_admin.require_auth()` and `now >= eta`.  Swaps `Admin` to
-    /// `new_admin`, clears the pending proposal and emits
-    /// `AdminChanged { old, new }`.  The old admin loses every privilege
-    /// immediately after this call.
-    pub fn accept_admin(env: Env, new_admin: Address) {
-        let stored_admin: Address = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Admin)
-            .expect("not initialized");
-
-        let pending: Address = env
-            .storage()
-            .persistent()
-            .get(&DataKey::PendingAdmin)
-            .expect("no pending admin proposal");
-        if pending != new_admin {
-            panic!("unauthorized");
-        }
-        new_admin.require_auth();
-
-        let eta: u64 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::PendingAdminEta)
-            .expect("no pending admin proposal");
-        if env.ledger().timestamp() < eta {
-            panic!("admin rotation timelock not elapsed");
-        }
-
-        env.storage().persistent().set(&DataKey::Admin, &new_admin);
-        env.storage().persistent().remove(&DataKey::PendingAdmin);
-        env.storage().persistent().remove(&DataKey::PendingAdminEta);
-
-        env.events().publish(
-            (Symbol::new(&env, "AdminChanged"), new_admin.clone()),
-            EvtAdminChanged {
-                old_admin: stored_admin,
-                new_admin,
-            },
-        );
-    }
-
-    /// Cancel a pending admin rotation. Current admin only.
-    pub fn cancel_admin_proposal(env: Env, admin: Address) {
-        let stored_admin: Address = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Admin)
-            .expect("not initialized");
-        if admin != stored_admin {
-            panic!("unauthorized");
-        }
-        admin.require_auth();
-
-        env.storage().persistent().remove(&DataKey::PendingAdmin);
-        env.storage().persistent().remove(&DataKey::PendingAdminEta);
-
-        env.events().publish(
-            (Symbol::new(&env, "AdminProposalCancelled"), admin.clone()),
-            EvtAdminProposalCancelled { admin },
-        );
-    }
-
-    /// Return the pending admin and its ETA, if a rotation is in flight.
-    pub fn get_pending_admin(env: Env) -> Option<(Address, u64)> {
-        let pending: Option<Address> = env.storage().persistent().get(&DataKey::PendingAdmin);
-        let eta: Option<u64> = env.storage().persistent().get(&DataKey::PendingAdminEta);
-        match (pending, eta) {
-            (Some(p), Some(e)) => Some((p, e)),
-            _ => None,
-        }
-    }
-}
