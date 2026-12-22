@@ -26,6 +26,10 @@ module.exports = {
         selector: "LogicalExpression[operator='||'] > CallExpression.left[callee.name='t']",
         message: "t() returns the key when missing, so || never falls back. Use t('key', 'Default').",
       },
+      {
+        selector: "JSXExpressionContainer CallExpression[callee.property.name='toFixed']",
+        message: 'Do not format amounts with toFixed() in JSX. Use useFormatters() (formatFiat/formatCrypto) so numbers follow the active locale.',
+      },
     ],
     'react/jsx-filename-extension': [1, { extensions: ['.jsx', '.js'] }],
     'react/react-in-jsx-scope': 'off',
@@ -63,7 +67,17 @@ module.exports = {
     },
     {
       files: ['**/*.test.js', '**/*.test.jsx', '**/__tests__/**'],
-      rules: { 'no-restricted-properties': 'off', 'no-restricted-globals': 'off' },
+      rules: {
+        'no-restricted-properties': 'off',
+        'no-restricted-globals': 'off',
+        'no-restricted-syntax': [
+          'error',
+          {
+            selector: "LogicalExpression[operator='||'] > CallExpression.left[callee.name='t']",
+            message: "t() returns the key when missing, so || never falls back. Use t('key', 'Default').",
+          },
+        ],
+      },
     },
   ],
   settings: {

@@ -1,23 +1,26 @@
 import { useTranslation } from 'react-i18next';
 import { Copy, CheckCheck, WifiOff, Eye, EyeOff } from 'lucide-react';
 import { BalanceCardSkeleton } from '../../components/Skeleton';
-import { formatAmount, truncateAddress } from '../../utils/currency';
+import { truncateAddress } from '../../utils/currency';
 import LimitsWidget from '../LimitsWidget';
 import { useCountUp } from '../../hooks/useCountUp';
+import { useFormatters } from '../../hooks/useFormatters';
+
+const CRYPTO_CODES = new Set(['XLM', 'USDC']);
 
 function BalanceDisplay({ balance, currency }) {
-  const { i18n } = useTranslation();
+  const { formatFiat, formatCrypto } = useFormatters();
   const numericBalance = Number.isFinite(balance) ? balance : 0;
   const animated = useCountUp(numericBalance);
+  const formatted = CRYPTO_CODES.has(currency)
+    ? formatCrypto(animated, currency).replace(new RegExp(`\\s*${currency}$`), '')
+    : formatFiat(animated, currency);
 
-  return (
-    <span className="text-4xl font-bold text-white">
-      {formatAmount(animated, currency, i18n?.language).replace(/ (XLM|USDC)$/, '')}
-    </span>
-  );
+  return <span className="text-4xl font-bold text-white">{formatted}</span>;
 }
 
 export default function BalanceCard({ t, wallet, loading, copied, selectedCurrency, setSelectedCurrency, balanceIncreased, fromCache, showZeroBalances, setShowZeroBalances, currencies, usingApproximateRates, copyAddress, xlmAvailable, allBalances, visibleBalances, displayBalance, walletUnavailable }) {
+  const { formatCrypto } = useFormatters();
   return (
     <>
       {/* Balance Card */}
@@ -50,7 +53,7 @@ export default function BalanceCard({ t, wallet, loading, copied, selectedCurren
           </div>
           {xlmAvailable !== null && selectedCurrency === 'XLM' && (
             <p className="text-primary-200 text-xs mb-2">
-              Available to send: {parseFloat(xlmAvailable).toLocaleString()} XLM
+              Available to send: {formatCrypto(parseFloat(xlmAvailable), 'XLM')}
             </p>
           )}
 
@@ -75,7 +78,7 @@ export default function BalanceCard({ t, wallet, loading, copied, selectedCurren
                     <span>
                       {flag} {b.asset}
                     </span>
-                    <span>{parseFloat(b.balance).toLocaleString()}</span>
+                    <span>{formatCrypto(parseFloat(b.balance), b.asset)}</span>
                   </button>
                 );
               })}

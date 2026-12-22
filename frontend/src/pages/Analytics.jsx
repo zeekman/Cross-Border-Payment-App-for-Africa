@@ -5,6 +5,7 @@ import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
+import { useFormatters } from '../hooks/useFormatters';
 
 /** Analytics data is considered stale after this many minutes. */
 const STALE_THRESHOLD_MINUTES = 60;
@@ -25,6 +26,7 @@ export default function Analytics() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { user } = useAuth();
+  const { formatFiat, formatCrypto, formatCompact, formatDate, formatDateTime } = useFormatters();
 
   const [range, setRange] = useState(defaultRange);
   const [data, setData] = useState(null);
@@ -125,12 +127,12 @@ export default function Analytics() {
     }, 50);
   };
 
-  const printDate = new Date().toLocaleDateString();
+  const printDate = formatDate(new Date());
   const userName = user?.full_name || user?.email || 'User';
 
   // Build print-table rows from transaction_frequency + asset_breakdown
   const printRows = data?.transaction_frequency?.map((item) => ({
-    date: new Date(item.date).toLocaleDateString(),
+    date: formatDate(item.date),
     description: 'Transaction activity',
     amount: '-',
     status: '-',
@@ -222,7 +224,7 @@ export default function Analytics() {
                 <RefreshCw size={16} className="text-gray-400 shrink-0" />
               )}
               <span className="text-gray-300">
-                Data as of {refreshedAt.toLocaleString()}
+                Data as of {formatDateTime(refreshedAt)}
               </span>
             </div>
             {isAdmin && (
@@ -265,11 +267,11 @@ export default function Analytics() {
         <div className="grid grid-cols-2 gap-3 mb-4">
           <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-4">
             <p className="text-xs text-gray-400 mb-1">Total Spent</p>
-            <p className="text-lg font-bold text-white">{totalSpent.toFixed(2)}</p>
+            <p className="text-lg font-bold text-white">{formatCompact(totalSpent)}</p>
           </div>
           <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-4">
             <p className="text-xs text-gray-400 mb-1">Transactions</p>
-            <p className="text-lg font-bold text-white">{totalTransactions}</p>
+            <p className="text-lg font-bold text-white">{formatCompact(totalTransactions)}</p>
           </div>
         </div>
 
@@ -278,14 +280,18 @@ export default function Analytics() {
           <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-4 mb-4">
             <h3 className="text-sm font-semibold text-white mb-3">Asset Breakdown</h3>
             <div className="space-y-2">
-              {data.asset_breakdown.map((item, i) => (
-                <div key={i} className="flex items-center justify-between text-sm">
-                  <span className="text-gray-300">{item.asset}</span>
-                  <span className="text-white font-medium">
-                    {parseFloat(item.total || 0).toFixed(2)} ({item.count})
-                  </span>
-                </div>
-              ))}
+              {data.asset_breakdown.map((item, i) => {
+                const amount = parseFloat(item.total || 0);
+                const isCrypto = ['XLM', 'USDC'].includes(String(item.asset || '').toUpperCase());
+                return (
+                  <div key={i} className="flex items-center justify-between text-sm">
+                    <span className="text-gray-300">{item.asset}</span>
+                    <span className="text-white font-medium">
+                      {isCrypto ? formatCrypto(amount, item.asset) : formatFiat(amount, item.asset)} ({item.count})
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
