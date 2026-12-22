@@ -4,7 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../db');
 const logger = require('../utils/logger');
 const { mintPoints } = require('../services/loyaltyToken');
-const { persistAndBroadcast } = require('../services/notificationInbox');
+const { notify } = require('../services/notify');
 const { withLock } = require('../utils/distributedLock');
 
 const XLM_USD_RATE = parseFloat(process.env.XLM_USD_RATE || '0.11');
@@ -145,13 +145,14 @@ async function processLoyaltyMintQueue() {
               ],
             );
 
-            await persistAndBroadcast(
-              job.user_id,
-              'loyalty_points_earned',
-              'Loyalty Points Earned',
-              `You earned ${points} loyalty points for your recent payment!`,
-              { points, tx_hash: result.txHash },
-            ).catch(() => {});
+            await notify(job.user_id, 'payment_received', {
+              inbox: {
+                type: 'loyalty_points_earned',
+                title: 'Loyalty Points Earned',
+                body: `You earned ${points} loyalty points for your recent payment!`,
+                data: { points, tx_hash: result.txHash },
+              },
+            }).catch(() => {});
           } else {
             // mintPoints returned null — contract not configured, still complete.
             await db.query(

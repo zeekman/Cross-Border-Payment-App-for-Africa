@@ -110,6 +110,8 @@ returns its `vault_id` (mirroring the backend's `savings_vaults` rows, each with
 own `lock_period_days`). A later deposit never changes the unlock time of funds the
 user already holds in other vaults.
 
+- `set_interest_rate(admin, rate_bps)` is the only rate setter (`update_interest_rate` was removed).
+  Each change is checkpointed, so interest already earned is accrued at the rate in force when it was earned.
 - `withdraw(user, vault_id, amount)` / `accrue_interest(user, vault_id)` act on one vault;
   the early-withdrawal penalty depends only on that vault's `unlock_time`.
 - `get_vault(user, vault_id)`, `get_unlock_time(user, vault_id)` read one vault;

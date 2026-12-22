@@ -1066,7 +1066,7 @@ impl RecurringPaymentsContract {
     pub fn get_user_schedules(env: Env, sender: Address, start: u32, limit: u32) -> soroban_sdk::Vec<u64> {
         Self::bump_instance(&env);
         Self::bump_persistent(&env, &DataKey::UserSchedules(sender.clone()));
-        let cap = if limit > 50 { 50 } else { limit };
+        let cap = afripay_types::clamp_limit(limit);
         let ids: soroban_sdk::Vec<u64> = env
             .storage()
             .persistent()
@@ -1088,16 +1088,16 @@ impl RecurringPaymentsContract {
     /// # Arguments
     /// * `start` - 0-based offset among active schedules.
     /// * `limit` - Maximum number of IDs to return (capped at 50 to prevent excessive gas usage).
-    pub fn get_active_schedules(env: Env, start: u64, limit: u64) -> soroban_sdk::Vec<u64> {
+    pub fn get_active_schedules(env: Env, start: u32, limit: u32) -> soroban_sdk::Vec<u64> {
         Self::bump_instance(&env);
-        let cap = if limit > 50 { 50 } else { limit };
+        let cap = afripay_types::clamp_limit(limit);
         let total: u64 = env
             .storage()
             .instance()
             .get(&DataKey::TotalSchedules)
             .unwrap_or(0);
         let mut result: soroban_sdk::Vec<u64> = soroban_sdk::Vec::new(&env);
-        let mut scanned: u64 = 0;
+        let mut scanned: u32 = 0;
         let mut id: u64 = 1;
         let end = start.saturating_add(cap);
         while id <= total && scanned < end {

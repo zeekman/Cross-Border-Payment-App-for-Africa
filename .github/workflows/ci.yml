@@ -5,8 +5,42 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  schedule:
+    # Nightly on main (#1660)
+    - cron: '0 3 * * *'
 
 jobs:
+  # Fast gate (no dependencies, ~1 min). Every other backend job depends on it,
+  # so a file that does not parse, a leftover conflict marker, or a duplicate
+  # declaration fails the PR before any install, lint or test time is spent.
+  backend-syntax:
+    name: Backend syntax & conflict markers (required)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Node 22.x
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22.x
+
+    - name: Fail on merge conflict markers (required)
+      run: |
+        set +e
+        git grep -nE '^(<<<<<<<|=======|>>>>>>>)( |$)'
+        rc=$?
+        set -e
+        if [ "$rc" -eq 0 ]; then
+          echo "::error::Merge conflict markers found in the files listed above" >&2
+          exit 1
+        elif [ "$rc" -gt 1 ]; then
+          exit "$rc"
+        fi
+
+    - name: node --check all backend and migration sources (required)
+      run: |
+        git ls-files 'backend/**/*.js' 'database/migrations/*.js' | xargs -r -n1 node --check
+
   contracts-integration:
     name: Contracts integration tests
     runs-on: ubuntu-latest
@@ -17,10 +51,140 @@ jobs:
         working-directory: contracts/integration-tests
         run: cargo test
 
+  # #1660: backend integration suite against a real Stellar Quickstart network
+  # (Horizon + Soroban RPC + local ledgers). Runs on PRs touching the Stellar
+  # service layer, contracts or package manifests, and nightly on main.
+  backend-integration:
+    name: Backend integration (Quickstart)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: >
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'pull_request'
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: 'npm'
+          cache-dependency-path: '**/package-lock.json'
+
+      # Cache the Quickstart image layers so the job stays well under 15 min.
+      - name: Cache Quickstart image
+        uses: actions/cache@v4
+        with:
+          path: /tmp/quickstart-image.tar
+          key: ${{ runner.os }}-quickstart-${{ hashFiles('docker-compose.horizon.yml') }}
+
+      - name: Load or pull Stellar Quickstart
+        run: |
+          if [ -f /tmp/quickstart-image.tar ]; then
+            docker load -i /tmp/quickstart-image.tar
+          else
+            docker pull stellar/quickstart:testing
+            docker save stellar/quickstart:testing -o /tmp/quickstart-image.tar
+          fi
+
+      - name: Start Quickstart (Horizon + Soroban RPC)
+        run: |
+          docker run -d --name quickstart \
+            -p 8000:8000 -p 8001:8001 \
+            stellar/quickstart:testing \
+            --local --enable-soroban-rpc --enable-horizon
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8000/ >/dev/null && \
+               curl -sf http://localhost:8001/ >/dev/null; then
+              echo "Quickstart ready"; exit 0
+            fi
+            sleep 5
+          done
+          docker logs quickstart
+          exit 1
+
+      - name: Install backend deps
+        run: |
+          cd backend
+          npm ci
+
+      - name: Run migrations
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/testdb
+        run: |
+          cd backend
+          npm run migrate
+
+      - name: Run backend integration suite (tagged)
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/testdb
+          TEST_REDIS_URL: redis://localhost:6379
+          STELLAR_HORIZON_URL: http://localhost:8000
+          SOROBAN_RPC_URL: http://localhost:8001/soroban/rpc
+          STELLAR_NETWORK: local
+          NETWORK_PASSPHRASE: "Standalone Network ; February 2017"
+        run: |
+          cd backend
+          # At most one automatic retry for flaky tests; record failures.
+          npx jest --runInBand --testPathPattern='integration' --json \
+            --outputFile=/tmp/jest-integration.json || \
+          npx jest --runInBand --testPathPattern='integration' --json \
+            --outputFile=/tmp/jest-integration-retry.json
+          node -e '
+            const fs = require("fs");
+            const files = ["/tmp/jest-integration.json", "/tmp/jest-integration-retry.json"];
+            const flaky = [];
+            for (const f of files) {
+              if (!fs.existsSync(f)) continue;
+              const r = JSON.parse(fs.readFileSync(f, "utf8"));
+              for (const t of r.testResults || []) {
+                for (const a of t.assertionResults || []) {
+                  if (a.status === "failed") flaky.push(a.fullName);
+                }
+              }
+            }
+            if (flaky.length) {
+              fs.writeFileSync("/tmp/flaky-tests.txt", flaky.join("\n"));
+              console.log("Flaky/failed tests recorded:", flaky.length);
+            }
+          '
+
+      - name: Upload flaky test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flaky-tests
+          path: /tmp/flaky-tests.txt
+          if-no-files-found: ignore
+
   test:
     name: Test Node ${{ matrix.node-version }}
     runs-on: ubuntu-latest
-    
+    needs: backend-syntax
+
     strategy:
       matrix:
         node-version: [22.x, 24.x]
@@ -94,9 +258,20 @@ jobs:
         npx jest --runInBand src/__tests__/boot.smoke.test.js
 
     - name: Lint (backend)
+    # Blocking subset: duplicate declarations and unreachable code (the BE-191 /
+    # Issues 36-44 failure class). Uses its own config so pre-existing airbnb debt
+    # cannot turn this step red.
+    - name: Lint correctness (backend, required)
       if: matrix.component == 'backend'
-      # continue-on-error: repo has pre-existing lint debt (~2.5k violations);
-      # this makes new violations visible without blocking merges until that's paid down
+      run: |
+        cd backend
+        npx eslint --no-eslintrc -c .eslintrc.blocking.js . --ext .js
+
+    - name: Lint style (backend)
+      if: matrix.component == 'backend'
+      # continue-on-error (documented exception): repo has pre-existing lint debt
+      # (~2.5k violations) outside the blocking rules above; this surfaces new
+      # style violations without blocking merges until that debt is paid down
       continue-on-error: true
       run: |
         cd backend
@@ -104,12 +279,10 @@ jobs:
 
     - name: Audit dependencies (backend)
       if: matrix.component == 'backend'
-      # continue-on-error: known pre-existing advisories in transitive deps
-      # (e.g. ws, uuid via node-cron); informational until addressed in a follow-up
-      continue-on-error: true
+      # Fails on high/critical production advisories unless allow-listed
+      # (with a reason and expiry date) in .audit-allowlist.json.
       run: |
-        cd backend
-        npm audit --audit-level=high
+        node scripts/audit-gate.js backend
 
     - name: Check for undeclared dependencies (backend)
       if: matrix.component == 'backend'
@@ -123,6 +296,14 @@ jobs:
       run: |
         cd backend
         node scripts/check-duplicate-routes.js
+
+    # BE-233: every frontend api.* call must be documented in the OpenAPI spec.
+    # Needs backend deps (npm ci above) because it loads the spec module.
+    - name: Check frontend API calls are documented in the OpenAPI spec (backend)
+      if: matrix.component == 'backend'
+      run: |
+        cd backend
+        node ../scripts/check-frontend-endpoints.js
 
     - name: Check for duplicate migration prefixes (backend)
       if: matrix.component == 'backend'
@@ -160,6 +341,15 @@ jobs:
         cd frontend
         npm run check:i18n
 
+    # #1644: the /api/wallet/contacts alias is deprecated; frontend must call /api/contacts.
+    - name: Forbid deprecated /wallet/contacts alias in frontend (required)
+      if: matrix.component == 'frontend'
+      run: |
+        if grep -rn "/wallet/contacts" frontend/src; then
+          echo "Frontend must use /contacts, not the deprecated /wallet/contacts alias" >&2
+          exit 1
+        fi
+
     - name: Lint style (frontend)
       if: matrix.component == 'frontend'
       # continue-on-error: repo has pre-existing lint debt (~800 violations);
@@ -171,12 +361,10 @@ jobs:
 
     - name: Audit dependencies (frontend)
       if: matrix.component == 'frontend'
-      # continue-on-error: known pre-existing advisories in transitive deps
-      # (e.g. ws, websocket-driver via react-scripts/webpack-dev-server); informational for now
-      continue-on-error: true
+      # Fails on high/critical production advisories unless allow-listed
+      # (with a reason and expiry date) in .audit-allowlist.json.
       run: |
-        cd frontend
-        npm audit --audit-level=high
+        node scripts/audit-gate.js frontend
 
     - name: Smoke test (frontend)
       if: matrix.component == 'frontend'
@@ -299,6 +487,7 @@ jobs:
     # Run on every PR to main and on pushes to main so the required check is
     # always reported (a skipped required check blocks merges indefinitely).
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.base_ref == 'main')
+    needs: backend-syntax
     timeout-minutes: 30
 
     services:

@@ -405,7 +405,7 @@ impl AgentEscrowContract {
     /// `start` is the 0-based index; `limit` is capped at 100.
     pub fn get_registered_agents(env: Env, start: u32, limit: u32) -> soroban_sdk::Vec<Address> {
         Self::bump_instance(&env);
-        let cap = if limit > 100 { 100 } else { limit };
+        let cap = afripay_types::clamp_limit(limit);
         let list: soroban_sdk::Vec<Address> = Self::get_persistent(&env, &DataKey::AgentList)
             .unwrap_or(soroban_sdk::Vec::new(&env));
         let mut out: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
@@ -768,30 +768,6 @@ impl AgentEscrowContract {
         token_client.transfer(&env.current_contract_address(), &admin, &amount);
     }
 
-    /// Rotate the admin. Both the current and the new admin must authorise,
-    /// so the role cannot be handed to a mistyped or uncontrolled address.
-    ///
-    /// This is the immediate, single-step rotation. For the delayed two-step
-    /// rotation (SC-190) use the governance entry points [`Self::propose_admin`],
-    /// [`Self::accept_admin`] and [`Self::cancel_admin_proposal`], which are
-    /// implemented in the shared `governance` module and compiled into this
-    /// contract. The admin should be a multisig account or the
-    /// `multisig-approval` contract so a single lost key is never fatal.
-    pub fn update_admin(env: Env, new_admin: Address) {
-        Self::bump_instance(&env);
-        let old_admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
-        old_admin.require_auth();
-        if new_admin == old_admin {
-            panic_with_error!(env, Error::SameAdmin);
-        }
-        new_admin.require_auth();
-        env.storage().instance().set(&DataKey::Admin, &new_admin);
-        env.events().publish(
-            (Symbol::new(&env, "AdminUpdated"),),
-            EvtAdminUpdated { old_admin, new_admin },
-        );
-    }
-
     /// Update the share of each fee routed to the insurance fund. Admin only.
     ///
     /// # Arguments
@@ -890,6 +866,28 @@ impl AgentEscrowContract {
     /// Returns the escrow record for `escrow_id`.
     pub fn get_escrow(env: Env, escrow_id: u64) -> AgentEscrow {
         env.storage().persistent().get(&DataKey::Escrow(escrow_id)).unwrap_or_else(|| panic_with_error!(env, Error::EscrowNotFound))
+    }
+}
+#[cfg(any(test, feature = "testutils"))]
+#[contractimpl]
+impl AgentEscrowContract {
+    /// Immediate admin rotation, available only in tests and `testutils`
+    /// builds. It is not compiled into the production WASM, so production
+    /// rotation must go through `propose_admin` → `ADMIN_ROTATION_DELAY` →
+    /// `accept_admin` (cancellable with `cancel_admin_proposal`).
+    pub fn update_admin(env: Env, new_admin: Address) {
+        Self::bump_instance(&env);
+        let old_admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
+        old_admin.require_auth();
+        if new_admin == old_admin {
+            panic_with_error!(env, Error::SameAdmin);
+        }
+        new_admin.require_auth();
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        env.events().publish(
+            (Symbol::new(&env, "AdminUpdated"),),
+            EvtAdminUpdated { old_admin, new_admin },
+        );
     }
 }
 

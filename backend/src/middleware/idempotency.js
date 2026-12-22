@@ -35,11 +35,14 @@ module.exports = async function idempotency(req, res, next) {
   const key = req.headers['idempotency-key'];
 
   if (!key) {
-    logger.warn('Idempotency-Key header missing — this will be required in a future version', {
+    logger.warn('Idempotency-Key header missing', {
       path: req.path,
       method: req.method,
     });
-    return next();
+    return res.status(400).json({
+      error: 'Idempotency-Key header is required',
+      code: 'IDEMPOTENCY_KEY_REQUIRED',
+    });
   }
 
   if (!UUID_V4_RE.test(key)) {
@@ -47,8 +50,9 @@ module.exports = async function idempotency(req, res, next) {
   }
 
   const userId = req.user.userId;
-  const redisKey = `idem:payment:${key}`;
-  const inFlightKey = `idem:inflight:${key}`;
+  // Keys are scoped per user so two users can never collide on the same key.
+  const redisKey = `idem:payment:${userId}:${key}`;
+  const inFlightKey = `idem:inflight:${userId}:${key}`;
 
   // Compute hash up-front so it can be validated against any cached entry
   const requestHash = hashBody(req.body);
@@ -63,7 +67,10 @@ module.exports = async function idempotency(req, res, next) {
   const cached = await cache.get(redisKey);
   if (cached) {
     if (cached.request_hash !== requestHash) {
-      return res.status(409).json({ error: 'Idempotency-Key reused with a different request body' });
+      return res.status(422).json({
+        error: 'Idempotency-Key reused with a different request body',
+        code: 'IDEMPOTENCY_KEY_REUSED',
+      });
     }
     res.set('X-Idempotency-Replayed', 'true');
     return res.status(cached.statusCode).json(cached.body);
@@ -78,7 +85,10 @@ module.exports = async function idempotency(req, res, next) {
   if (existing?.rows[0]) {
     const row = existing.rows[0];
     if (row.request_hash !== requestHash) {
-      return res.status(409).json({ error: 'Idempotency-Key reused with a different request body' });
+      return res.status(422).json({
+        error: 'Idempotency-Key reused with a different request body',
+        code: 'IDEMPOTENCY_KEY_REUSED',
+      });
     }
     res.set('X-Idempotency-Replayed', 'true');
     return res.status(row.status_code).json(row.response);

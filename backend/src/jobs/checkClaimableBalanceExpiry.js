@@ -1,7 +1,7 @@
 const db = require('../db');
 const webhook = require('../services/webhook');
 const logger = require('../utils/logger');
-const { persistAndBroadcast } = require('../services/notificationInbox');
+const { notify } = require('../services/notify');
 const { sendClaimableBalanceExpiringEmail } = require('../services/email');
 
 const WARN_HOURS = parseInt(process.env.CLAIMABLE_BALANCE_WARN_HOURS || '24', 10);
@@ -11,7 +11,9 @@ async function notifyUser(userId, balanceId, expiresAt) {
     const { rows } = await db.query('SELECT email, full_name FROM users WHERE id = $1', [userId]);
     if (!rows[0]) return;
     const { email, full_name } = rows[0];
-    await sendClaimableBalanceExpiringEmail(email, full_name, balanceId, expiresAt);
+    await notify(userId, 'escrow_update', {
+      email: () => sendClaimableBalanceExpiringEmail(email, full_name, balanceId, expiresAt),
+    });
     logger.info('Expiry notification sent', { userId, balanceId });
   } catch (err) {
     logger.warn('Failed to send expiry notification email', { userId, balanceId, error: err.message });
@@ -47,10 +49,14 @@ async function checkClaimableBalanceExpiry(now = new Date()) {
     }).catch(() => {});
 
     if (row.user_id) {
-      persistAndBroadcast(row.user_id, 'claimable_balance_expired', 'Claimable balance expired',
-        `Your claimable balance ${row.balance_id} has expired`,
-        { balance_id: row.balance_id, asset: row.asset, amount: row.amount }
-      ).catch(() => {});
+      notify(row.user_id, 'escrow_update', {
+        inbox: {
+          type: 'claimable_balance_expired',
+          title: 'Claimable balance expired',
+          body: `Your claimable balance ${row.balance_id} has expired`,
+          data: { balance_id: row.balance_id, asset: row.asset, amount: row.amount },
+        },
+      }).catch(() => {});
     }
   }
 
@@ -78,10 +84,14 @@ async function checkClaimableBalanceExpiry(now = new Date()) {
 
     if (row.user_id) {
       await notifyUser(row.user_id, row.balance_id, row.expires_at);
-      persistAndBroadcast(row.user_id, 'claimable_balance_expiring', 'Claimable balance expiring soon',
-        `Your claimable balance ${row.balance_id} will expire on ${new Date(row.expires_at).toUTCString()}`,
-        { balance_id: row.balance_id, asset: row.asset, amount: row.amount, expires_at: row.expires_at }
-      ).catch(() => {});
+      notify(row.user_id, 'escrow_update', {
+        inbox: {
+          type: 'claimable_balance_expiring',
+          title: 'Claimable balance expiring soon',
+          body: `Your claimable balance ${row.balance_id} will expire on ${new Date(row.expires_at).toUTCString()}`,
+          data: { balance_id: row.balance_id, asset: row.asset, amount: row.amount, expires_at: row.expires_at },
+        },
+      }).catch(() => {});
     }
   }
 

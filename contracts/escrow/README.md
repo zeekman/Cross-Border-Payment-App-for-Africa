@@ -139,6 +139,53 @@ Events:
 
 ---
 
+### `batch_create_escrow`
+
+Signature:
+```rust
+fn batch_create_escrow(env: Env, sender: Address, escrows: Vec<EscrowParams>) -> u64
+```
+
+Description:
+- Creates `escrows.len()` escrows in one transaction and returns the first
+  escrow ID. IDs are sequential from there.
+- Atomic. Every item is validated (amount, fee guard, distinct parties, sender
+  KYC, agent KYC) before any USDC moves or any storage is written. A single
+  invalid item reverts the whole batch with no balances changed.
+- Batch size is capped at `MAX_BATCH_SIZE` = **20**. Read it at runtime with
+  `get_max_batch_size`.
+
+Panics / Errors:
+- `BatchEmpty` (34) if the vector is empty.
+- `BatchTooLarge` (33) if the vector has more than 20 entries.
+- Per-item errors (`AmountBelowMinimum`, `AmountAboveMaximum`,
+  `PlatformFeeExceedsMax`, `PartiesNotDistinct`, `SenderKycRequired`,
+  `AgentKycRequired`). These do not say which item failed. Call
+  `validate_batch` first to get the index.
+
+Events:
+- `EscrowCreated` per item, then `EscrowBatchCreated`.
+
+### `validate_batch`
+
+Read-only pre-check for `batch_create_escrow`. Runs the same per-item checks
+and writes nothing.
+
+Returns `Option<BatchItemFailure>`:
+- `None` if every item passes.
+- `Some({ index, code })` for the first failing item. `index` is zero-based
+  into `escrows`. `code` is the `Error` discriminant `batch_create_escrow`
+  would panic with.
+
+Does not check batch size or emptiness; compare against `get_max_batch_size`.
+
+### `get_max_batch_size`
+
+Returns `u32` (currently `20`). Use it to cap the UI and validate CSV imports
+before submitting.
+
+---
+
 ### `set_fee_bps` / `get_fee_bps`
 
 ```rust

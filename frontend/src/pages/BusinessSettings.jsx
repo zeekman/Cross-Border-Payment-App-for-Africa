@@ -35,14 +35,14 @@ export default function BusinessSettings() {
 
   // Fetch signers without assuming the endpoint is owner-restricted. BE-001
   // documents that any authenticated user can currently reach
-  // GET /api/wallet/signers; once that is fixed a non-owner receives a 403 and
+  // GET /api/v1/wallet/signers; once that is fixed a non-owner receives a 403 and
   // the UI must surface it explicitly instead of rendering an empty list (which
   // is indistinguishable from "no signers configured").
   const loadSigners = useCallback(async () => {
     setLoading(true);
     setSignersError(null);
     try {
-      const r = await api.get('/wallet/signers');
+      const r = await api.get('/v1/wallet/signers');
       setSigners(Array.isArray(r.data?.signers) ? r.data.signers : []);
     } catch (err) {
       const status = err?.response?.status;
@@ -63,7 +63,7 @@ export default function BusinessSettings() {
   }, [loadSigners]);
 
   useEffect(() => {
-    api.get('/webhooks')
+    api.get('/v1/webhooks')
       .then(r => setWebhooks(r.data.webhooks))
       .catch(() => {})
       .finally(() => setWebhooksLoading(false));
@@ -72,7 +72,7 @@ export default function BusinessSettings() {
   const handleRotateSecret = async (webhookId) => {
     setRotating(webhookId);
     try {
-      const { data } = await api.post(`/webhooks/${webhookId}/rotate-secret`);
+      const { data } = await api.post(`/v1/webhooks/${webhookId}/rotate-secret`);
       setWebhooks(prev => prev.map(w => w.id === webhookId ? { ...w, secret: data.secret } : w));
       // Auto-reveal the new secret so the user can copy it before it's masked
       setRevealedSecret(webhookId);
@@ -96,7 +96,7 @@ export default function BusinessSettings() {
     if (!(await confirm(t('confirm.business_upgrade', 'Upgrade to a Business account? This enables multisig on your Stellar wallet.'), { title: t('confirm.business_upgrade_title', 'Upgrade account'), confirmLabel: t('confirm.upgrade', 'Upgrade') }))) return;
     setUpgrading(true);
     try {
-      await api.post('/wallet/upgrade-business');
+      await api.post('/v1/wallet/upgrade-business');
       updateUser({ account_type: 'business' });
       toast.success(t('business_settings.toast.upgraded', 'Account upgraded to Business'));
     } catch (err) {
@@ -136,7 +136,7 @@ export default function BusinessSettings() {
 
     setAdding(true);
     try {
-      await api.post('/wallet/signers', { signer_public_key: key, label: newLabel.trim() || undefined });
+      await api.post('/v1/wallet/signers', { signer_public_key: key, label: newLabel.trim() || undefined });
       setSigners(prev => [...prev, { signer_public_key: key, label: newLabel.trim() || null, added_at: new Date().toISOString() }]);
       setNewKey('');
       setNewLabel('');
@@ -158,7 +158,7 @@ export default function BusinessSettings() {
     if (!(await confirm(t('confirm.remove_signer_business', 'Remove this signer? If no signers remain, the account reverts to personal.'), { title: t('confirm.remove_signer_title', 'Remove signer'), confirmLabel: t('confirm.remove', 'Remove') }))) return;
     setRemoving(signerPublicKey);
     try {
-      await api.delete(`/wallet/signers/${signerPublicKey}`);
+      await api.delete(`/v1/wallet/signers/${signerPublicKey}`);
       const remaining = signers.filter(s => s.signer_public_key !== signerPublicKey);
       setSigners(remaining);
       setRemoveTarget(null);

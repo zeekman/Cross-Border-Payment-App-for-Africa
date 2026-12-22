@@ -15,6 +15,7 @@ const { v4: uuidv4 } = require("uuid");
 const db = require("../db");
 const { createEscrow, confirmPayout, cancelEscrow } = require("../services/agentEscrow");
 const { sendAgentEscrowDeliveredEmail } = require("../services/email");
+const { notify } = require("../services/notify");
 const { enqueueEmail, sendEscrowCancelledEmail } = require("../services/email");
 const audit = require("../services/audit");
 const feeConfigService = require("../services/feeConfigService");
@@ -309,12 +310,14 @@ async function confirm(req, res, next) {
 
     // Notify sender
     const senderResult = await db.query(
-      "SELECT u.email, u.full_name, a.full_name AS agent_name FROM users u JOIN wallets w ON w.user_id = u.id LEFT JOIN agents a ON a.wallet_address = $2 WHERE w.public_key = $1 LIMIT 1",
+      "SELECT u.id, u.email, u.full_name, a.full_name AS agent_name FROM users u JOIN wallets w ON w.user_id = u.id LEFT JOIN agents a ON a.wallet_address = $2 WHERE w.public_key = $1 LIMIT 1",
       [escrow.sender_wallet, escrow.agent_wallet]
     );
     if (senderResult.rows[0]) {
-      const { email, full_name, agent_name } = senderResult.rows[0];
-      sendAgentEscrowDeliveredEmail(email, full_name, escrow.amount, escrow.asset, escrow.recipient_wallet, agent_name || escrow.agent_wallet).catch(() => {});
+      const { id, email, full_name, agent_name } = senderResult.rows[0];
+      notify(id, 'escrow_update', {
+        email: () => sendAgentEscrowDeliveredEmail(email, full_name, escrow.amount, escrow.asset, escrow.recipient_wallet, agent_name || escrow.agent_wallet),
+      }).catch(() => {});
     }
 
     await audit.log(
@@ -395,12 +398,14 @@ async function cancel(req, res, next) {
     );
 
     db.query(
-      "SELECT u.email, u.full_name FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
+      "SELECT u.id, u.email, u.full_name FROM users u JOIN wallets w ON w.user_id = u.id WHERE w.public_key = $1 LIMIT 1",
       [escrow.sender_wallet]
     )
       .then(({ rows }) => {
         if (!rows[0]) return;
-        return sendEscrowCancelledEmail(rows[0].email, rows[0].full_name, escrow.amount, escrow.asset, txHash);
+        return notify(rows[0].id, 'escrow_update', {
+          email: () => sendEscrowCancelledEmail(rows[0].email, rows[0].full_name, escrow.amount, escrow.asset, txHash),
+        });
       })
       .catch(() => {});
 
