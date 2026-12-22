@@ -526,6 +526,17 @@ impl KycAttestationContract {
             .expect("no attestation found for user and tier")
     }
 
+    /// Extend the TTL of the persistent attestation record for `user` and
+    /// `tier`. Anyone may call this to keep a record alive without waiting for
+    /// a write; it is a no-op when no record exists.
+    pub fn extend_ttl(env: Env, user: Address, tier: KycTier) {
+        Self::bump_instance(&env);
+        let key = DataKey::TieredAttestation(user, tier);
+        if env.storage().persistent().has(&key) {
+            Self::bump_persistent(&env, &key);
+        }
+    }
+
     /// One-time migration from the legacy three-key layout to the single
     /// `TieredAttestation(user, tier)` key for the provided users.
     ///
@@ -550,9 +561,11 @@ impl KycAttestationContract {
                 }
                 env.storage().persistent().remove(&legacy_key);
             }
-            env.storage()
-                .persistent()
-                .remove(&DataKey::Attestation(user.clone()));
+            let legacy_flat = DataKey::Attestation(user.clone());
+            if env.storage().persistent().has(&legacy_flat) {
+                Self::bump_persistent(&env, &legacy_flat);
+            }
+            env.storage().persistent().remove(&legacy_flat);
         }
     }
 
@@ -666,6 +679,11 @@ pub use governance::{CONTRACT_VERSION, UPGRADE_TIMELOCK_SECS};
         Self::bump_persistent(env, &key);
     }
 
+    /// Extend the TTL of a persistent key that is known to exist.
+    fn extend_persistent(env: &Env, key: &DataKey) {
+        Self::bump_persistent(env, key);
+    }
+
     fn is_valid_and_unexpired_inner(env: &Env, user: &Address, tier: KycTier) -> bool {
         match Self::load_attestation(env, user, tier) {
             Some(record) => {
@@ -693,7 +711,7 @@ pub use governance::{CONTRACT_VERSION, UPGRADE_TIMELOCK_SECS};
         record.last_revoked_at = now;
         record.revocation_count = record.revocation_count.saturating_add(1);
         env.storage().persistent().set(&key, &record);
-        Self::bump_persistent(env, &key);
+        Self::extend_persistent(env, &key);
         Some(record)
     }
 }

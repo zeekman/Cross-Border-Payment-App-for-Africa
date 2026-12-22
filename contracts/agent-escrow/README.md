@@ -182,6 +182,41 @@ and is not in the production WASM. See `contracts/UPGRADING.md`.
 
 ---
 
+## Storage & TTL
+
+Soroban persistent entries expire unless their TTL is extended. The contract
+bumps instance storage on every entry point and extends the TTL of each
+persistent record on every write (and on reads where economical).
+
+| Key | Storage type | TTL policy |
+| --- | --- | --- |
+| `DataKey::Admin` | Instance | Bumped on every entry point (`bump_instance`) |
+| `DataKey::Usdc` | Instance | Bumped on every entry point (`bump_instance`) |
+| `DataKey::EscrowCount` | Instance | Bumped on every entry point (`bump_instance`) |
+| `DataKey::Fees` | Instance | Bumped on every entry point (`bump_instance`) |
+| `DataKey::InsuranceFund` | Instance | Bumped on every entry point (`bump_instance`) |
+| `DataKey::InsuranceContributionBps` | Instance | Bumped on every entry point (`bump_instance`) |
+| `DataKey::Escrow(u64)` | Persistent | Extended on `create_escrow`, on every status change (`confirm_payout`, `partial_confirm_payout`, `cancel_escrow`, `admin_release`) and on `get_escrow` reads. Threshold `ESCROW_TTL_THRESHOLD`, extend-to `ESCROW_TTL_EXTEND_TO` |
+| `DataKey::InsurancePaid(u64)` | Persistent | Extended on every write (`insurance_payout`) and on `get_insurance_paid` reads |
+| `DataKey::AdminProposal` | Persistent | Extended on `propose_admin` and `cancel_admin_proposal`; cleared on `accept_admin` |
+
+### `extend_ttl(env, escrow_id)`
+
+A permissionless helper that extends the TTL of a single escrow record (and
+the contract instance) so long-lived escrows — e.g. ones awaiting payout or in
+dispute — are not archived. Anyone may call it; it performs no state change
+other than the TTL bump and panics if the escrow does not exist.
+
+**Arguments:**
+- `escrow_id`: ID returned by `create_escrow`
+
+**Effects:**
+- Extends the TTL of `DataKey::Escrow(escrow_id)` to `ESCROW_TTL_EXTEND_TO`
+  when its remaining TTL falls below `ESCROW_TTL_THRESHOLD`
+- Bumps instance storage
+
+---
+
 ## Data Structures
 
 ### EscrowStatus

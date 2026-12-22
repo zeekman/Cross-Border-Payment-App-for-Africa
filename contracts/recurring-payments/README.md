@@ -97,6 +97,25 @@ When `execute_payment` is called after a window's grace period has expired:
 
 A successful payment resets the consecutive-miss counter to 0.
 
+## Storage & TTL
+
+All per-record state lives in **persistent** storage; only the admin/token/fee
+configuration lives in instance storage. Every persistent write extends the
+entry's TTL, and the read paths listed below also refresh it so that a schedule
+that is still being queried or executed never archives.
+
+| Key | Storage type | TTL policy |
+|---|---|---|
+| `DataKey::Admin`, `DataKey::Token`, `DataKey::FeeBps`, `DataKey::FeeDistributor` | Instance | Bumped on every entry point via `bump_instance` (threshold `INSTANCE_TTL_THRESHOLD`, extend-to `INSTANCE_TTL_EXTEND_TO`) |
+| `DataKey::Schedule(schedule_id)` | Persistent | Extended on `create_recurring_payment`, on every state-changing call (`execute_payment`, `pause_*`, `resume_*`, `cancel_*`, `update_amount`, `update_recipient`) and on `get_schedule` (threshold `PERSISTENT_TTL_THRESHOLD`, extend-to `PERSISTENT_TTL_EXTEND_TO`) |
+| `DataKey::UserSchedules(sender)` | Persistent | Extended whenever a schedule is created for the sender and on `get_user_schedules` |
+| `DataKey::ActiveSchedules` | Persistent | Extended whenever a schedule is created, completed, cancelled or auto-cancelled, and on `get_active_schedules` |
+| `DataKey::MissedExecutions(schedule_id)` | Persistent | Extended on every `execute_payment` that records a miss and on `get_missed_executions` |
+
+Anyone can keep a schedule alive without executing it by calling the
+permissionless `extend_ttl(schedule_id)` helper, which refreshes the schedule
+entry (and its missed-execution counter) to `PERSISTENT_TTL_EXTEND_TO`.
+
 ## Prerequisites
 
 - Rust with `wasm32-unknown-unknown` target: `rustup target add wasm32-unknown-unknown`

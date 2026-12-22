@@ -267,9 +267,11 @@ fn register_token(env: &Env, token: &Address) {
     // `TokenList` at most once even across remove/re-add cycles.
     let seen_key = DataKey::TokenSeen(token.clone());
     if env.storage().persistent().has(&seen_key) {
+        bump_persistent(env, &seen_key);
         return;
     }
     env.storage().persistent().set(&seen_key, &true);
+    bump_persistent(env, &seen_key);
 
     // Maintain the enumeration list for `get_all_accumulated_fees`.  This is
     // only touched when a genuinely new token is registered (admin-gated), so
@@ -477,28 +479,16 @@ impl FeeDistributorContract {
         let platform_portion: i128 = amount - agent_portion;
 
         // Update per-token platform treasury.
-        let total: i128 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::AccumulatedFees(token.clone()))
-            .unwrap_or(0)
-            + platform_portion;
-        env.storage()
-            .persistent()
-            .set(&DataKey::AccumulatedFees(token.clone()), &total);
-        bump_persistent(&env, &DataKey::AccumulatedFees(token.clone()));
+        let fees_key = DataKey::AccumulatedFees(token.clone());
+        let total: i128 = env.storage().persistent().get(&fees_key).unwrap_or(0) + platform_portion;
+        env.storage().persistent().set(&fees_key, &total);
+        bump_persistent(&env, &fees_key);
 
         // Update per-token agent reward pool.
-        let pool: i128 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::AgentPoolFees(token.clone()))
-            .unwrap_or(0)
-            + agent_portion;
-        env.storage()
-            .persistent()
-            .set(&DataKey::AgentPoolFees(token.clone()), &pool);
-        bump_persistent(&env, &DataKey::AgentPoolFees(token.clone()));
+        let pool_key = DataKey::AgentPoolFees(token.clone());
+        let pool: i128 = env.storage().persistent().get(&pool_key).unwrap_or(0) + agent_portion;
+        env.storage().persistent().set(&pool_key, &pool);
+        bump_persistent(&env, &pool_key);
 
         env.events().publish(
             (Symbol::new(&env, "FeeDeposited"), depositor.clone()),
@@ -533,20 +523,16 @@ impl FeeDistributorContract {
             panic!("amount must be positive");
         }
 
-        let current: i128 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::AccumulatedFees(token.clone()))
-            .unwrap_or(0);
+        let fees_key = DataKey::AccumulatedFees(token.clone());
+        let current: i128 = env.storage().persistent().get(&fees_key).unwrap_or(0);
         if amount > current {
             panic!("insufficient accumulated fees");
         }
+        bump_persistent(&env, &fees_key);
 
         let remaining = current - amount;
-        env.storage()
-            .persistent()
-            .set(&DataKey::AccumulatedFees(token.clone()), &remaining);
-        bump_persistent(&env, &DataKey::AccumulatedFees(token.clone()));
+        env.storage().persistent().set(&fees_key, &remaining);
+        bump_persistent(&env, &fees_key);
 
         token::Client::new(&env, &token).transfer(
             &env.current_contract_address(),
@@ -612,11 +598,9 @@ impl FeeDistributorContract {
             panic!("recipients exceed MAX_DISTRIBUTION_BATCH");
         }
 
-        let mut pool: i128 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::AgentPoolFees(token.clone()))
-            .unwrap_or(0);
+        let pool_key = DataKey::AgentPoolFees(token.clone());
+        let mut pool: i128 = env.storage().persistent().get(&pool_key).unwrap_or(0);
+        bump_persistent(&env, &pool_key);
 
         let token_client = token::Client::new(&env, &token);
         let contract = env.current_contract_address();
@@ -641,13 +625,11 @@ impl FeeDistributorContract {
                 panic!("duplicate recipient");
             }
             // SC-197: only allow-listed agents may receive pool funds.
-            if !env
-                .storage()
-                .persistent()
-                .has(&DataKey::AgentEligible(agent.clone()))
-            {
+            let eligible_key = DataKey::AgentEligible(agent.clone());
+            if !env.storage().persistent().has(&eligible_key) {
                 panic!("recipient is not a registered agent");
             }
+            bump_persistent(&env, &eligible_key);
             seen.push_back(agent.clone());
 
             pool -= amount;
@@ -669,10 +651,8 @@ impl FeeDistributorContract {
             );
         }
 
-        env.storage()
-            .persistent()
-            .set(&DataKey::AgentPoolFees(token.clone()), &pool);
-        bump_persistent(&env, &DataKey::AgentPoolFees(token.clone()));
+        env.storage().persistent().set(&pool_key, &pool);
+        bump_persistent(&env, &pool_key);
 
         // SC-197: one summary event per batch.
         env.events().publish(
@@ -691,9 +671,10 @@ impl FeeDistributorContract {
     /// SC-197: Add or remove `agent` from the local agent allow-list used by
     /// `distribute_agent_pool`.  Admin only.
     pub fn set_agent_eligible(env: Env, admin: Address, agent: Address, eligible: bool) {
+        bump_instance(&env);
         let stored_admin: Address = env
             .storage()
-            .persistent()
+            .instance()
             .get(&DataKey::Admin)
             .expect("not initialized");
         if admin != stored_admin {
@@ -704,6 +685,7 @@ impl FeeDistributorContract {
         let key = DataKey::AgentEligible(agent);
         if eligible {
             env.storage().persistent().set(&key, &true);
+            bump_persistent(&env, &key);
         } else {
             env.storage().persistent().remove(&key);
         }
@@ -711,9 +693,43 @@ impl FeeDistributorContract {
 
     /// SC-197: Returns true when `agent` is on the local agent allow-list.
     pub fn is_agent_eligible(env: Env, agent: Address) -> bool {
-        env.storage()
-            .persistent()
-            .has(&DataKey::AgentEligible(agent))
+        bump_instance(&env);
+        let key = DataKey::AgentEligible(agent);
+        let eligible = env.storage().persistent().has(&key);
+        if eligible {
+            bump_persistent(&env, &key);
+        }
+        eligible
+    }
+
+    /// #1611: Permissionless TTL keeper for a token's persistent fee records.
+    ///
+    /// Extends the TTL of every persistent entry associated with `token`
+    /// (`AccumulatedFees`, `AgentPoolFees`, `TokenRegistered` and `TokenSeen`)
+    /// that currently exists, plus the contract instance.  Anyone may call
+    /// this to keep long-lived fee records alive without moving funds.
+    pub fn extend_ttl(env: Env, token: Address) {
+        bump_instance(&env);
+        let keys = [
+            DataKey::AccumulatedFees(token.clone()),
+            DataKey::AgentPoolFees(token.clone()),
+            DataKey::TokenRegistered(token.clone()),
+            DataKey::TokenSeen(token),
+        ];
+        for key in keys.iter() {
+            if env.storage().persistent().has(key) {
+                bump_persistent(&env, key);
+            }
+        }
+    }
+
+    /// #1611: Permissionless TTL keeper for an agent's eligibility record.
+    pub fn extend_agent_ttl(env: Env, agent: Address) {
+        bump_instance(&env);
+        let key = DataKey::AgentEligible(agent);
+        if env.storage().persistent().has(&key) {
+            bump_persistent(&env, &key);
+        }
     }
 
     /// Read the accumulated platform fees for a token.
@@ -721,7 +737,7 @@ impl FeeDistributorContract {
         bump_instance(&env);
         let key = DataKey::AccumulatedFees(token);
         let amount: i128 = env.storage().persistent().get(&key).unwrap_or(0);
-        if amount != 0 {
+        if env.storage().persistent().has(&key) {
             bump_persistent(&env, &key);
         }
         amount
@@ -766,8 +782,10 @@ impl FeeDistributorContract {
             let token = list.get(i).unwrap();
             let key = DataKey::AccumulatedFees(token.clone());
             let bal: i128 = env.storage().persistent().get(&key).unwrap_or(0);
-            if bal > 0 {
+            if env.storage().persistent().has(&key) {
                 bump_persistent(&env, &key);
+            }
+            if bal > 0 {
                 let is_active = is_registered(&env, &token);
                 result.push_back((token, bal, is_active));
             }
@@ -799,7 +817,7 @@ impl FeeDistributorContract {
         bump_instance(&env);
         let key = DataKey::AgentPoolFees(token);
         let amount: i128 = env.storage().persistent().get(&key).unwrap_or(0);
-        if amount != 0 {
+        if env.storage().persistent().has(&key) {
             bump_persistent(&env, &key);
         }
         amount

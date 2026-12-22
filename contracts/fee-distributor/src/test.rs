@@ -143,6 +143,41 @@ fn test_fee_records_readable_after_ttl_advance() {
     assert_eq!(client.get_accumulated_fees(&usdc_id), 1_000_0000000);
 }
 
+#[test]
+fn test_fee_record_survives_past_original_ttl_after_bumps() {
+    // #1611: a fee record touched within the TTL window must survive past the
+    // original TTL. Each deposit bumps the persistent per-token accumulator
+    // and the instance storage, so a record that is periodically touched stays
+    // alive even after the ledger sequence moves far beyond the first TTL.
+    let (env, client, admin, usdc_id) = setup();
+    let depositor = Address::generate(&env);
+    mint(&env, &usdc_id, &depositor, 5_000_0000000);
+
+    // Initial write establishes the record and its TTL.
+    client.deposit_fee(&depositor, &usdc_id, &1_000_0000000, &None);
+    assert_eq!(client.get_accumulated_fees(&usdc_id), 1_000_0000000);
+
+    // Advance the ledger sequence in steps, touching the record each time so
+    // the TTL is extended before it can expire.
+    let mut expected: i128 = 1_000_0000000;
+    for _ in 0..3 {
+        env.ledger().set_sequence_number(env.ledger().sequence() + 1_000_000);
+        client.deposit_fee(&depositor, &usdc_id, &1_000_0000000, &None);
+        expected += 1_000_0000000;
+        // The record must still be readable after each bump.
+        assert_eq!(client.get_accumulated_fees(&usdc_id), expected);
+    }
+
+    // Well past the original TTL, the record is still readable and usable.
+    env.ledger().set_sequence_number(env.ledger().sequence() + 1_000_000);
+    assert_eq!(client.get_accumulated_fees(&usdc_id), expected);
+    assert!(!client.is_paused());
+
+    // Admin withdrawal still succeeds on the surviving record.
+    client.withdraw_fees(&admin, &usdc_id, &1_000_0000000);
+    assert_eq!(client.get_accumulated_fees(&usdc_id), expected - 1_000_0000000);
+}
+
 // ── deposit_fee ───────────────────────────────────────────────────────────────
 
 #[test]

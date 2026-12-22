@@ -18,7 +18,30 @@ This directory contains Soroban smart contracts for the AfriPay cross-border pay
 
 Each contract is an independent crate — see its `Cargo.toml` and `src/lib.rs` for details where a dedicated README isn't yet written.
 
-**Deployment:** [deploy.sh](./deploy.sh)
+**Deployment:** [deploy.sh](./deploy.sh) — one command deploys, initialises and wires the full suite (see [Deployment](#deployment)).
+
+## Storage & TTL
+
+Every contract in this workspace manages Soroban storage TTLs explicitly. The full policy is
+described in [Storage TTL policy](#storage-ttl-policy) below; the summary is:
+
+| Contract | Persistent keys | TTL policy |
+|---|---|---|
+| `escrow/` | escrow records, dispute links | extend on every write and on read of the record |
+| `agent-escrow/` | escrow records | extend on every write and on read of the record |
+| `dispute-resolution/` | dispute records | extend on every write and on read of the record |
+| `fee-distributor/` | fee balances, recipient records | extend on every write and on read of the record |
+| `kyc-attestation/` | attestations per subject | extend on every write and on read of the record |
+| `loyalty-token/` | balances, allowances | extend on every write and on read of the record |
+| `multisig-approval/` | proposals, signer weights, quorum config | extend on every write and on read of the record |
+| `recurring-payments/` | schedules | extend on every write and on read of the record |
+| `savings-vault/` | vaults | extend on every write and on read of the record; long locks rely on periodic `accrue_interest` / `extend_ttl` calls |
+
+**Rule:** every persistent write must be followed by an `extend_ttl` call for the written key
+(and reads of a record extend its TTL where economical). Do not add a new persistent storage key
+without adding the corresponding `extend_ttl` call and a test that proves the record survives
+past its original TTL. Each contract README carries a "Storage & TTL" table listing
+key → storage type → TTL policy.
 
 ## Storage TTL policy
 
@@ -206,8 +229,21 @@ are documented in `multisig-approval/src/lib.rs`.
 
 ## Building
 
+All contracts, the shared crates (`afripay-governance`, `afripay-types`) and `integration-tests`
+are members of the `contracts/` workspace. Build, test and lint the whole workspace from
+`contracts/`:
+
 ```bash
-cd <contract-dir>   # e.g. escrow, fee-distributor, savings-vault, ...
+cd contracts
+cargo build --workspace --release --target wasm32-unknown-unknown
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+A single crate can still be built on its own, e.g.:
+
+```bash
+cd contracts/escrow
 cargo build --release --target wasm32-unknown-unknown
 cargo test
 ```
@@ -217,6 +253,54 @@ cargo test
 The deploy script never passes a secret key on the command line. It signs with a
 named Stellar CLI identity (`--source <identity>`).
 
+### One-command deployment
+
+`deploy.sh` deploys, initialises and wires **all nine contracts** in a single idempotent run.
+It never passes a secret key on the command line — it signs with a named Stellar CLI identity
+(`--source <identity>`).
+
+```bash
+# Testnet
+SOROBAN_IDENTITY=afripay-testnet-deployer bash deploy.sh --network testnet
+
+# Mainnet (explicit confirmation + audited WASM hash required)
+EXPECTED_WASM_HASH=<sha256 of audited wasm> SOROBAN_IDENTITY=afripay-mainnet \
+  bash deploy.sh --network mainnet --confirm-mainnet
+
+# Preview what would happen without submitting any transaction
+SOROBAN_IDENTITY=afripay-testnet-deployer bash deploy.sh --network testnet --dry-run
+```
+
+What a run does:
+
+1. **Builds all WASM files once** (`cargo build --workspace --release --target wasm32-unknown-unknown`).
+2. **Deploys in dependency order**, skipping any contract already deployed with the same WASM hash:
+   1. `kyc-attestation`
+   2. `fee-distributor`
+   3. `dispute-resolution`
+   4. `escrow` (needs `kyc-attestation` and `dispute-resolution`)
+   5. `agent-escrow`
+   6. `recurring-payments` (needs `fee-distributor`)
+   7. `savings-vault` (needs `fee-distributor`)
+   8. `loyalty-token` (needs `kyc-attestation`)
+   9. `multisig-approval`
+3. **Calls `initialize`** on each newly deployed contract with parameters from the
+   network-specific config file: `contracts/config/testnet.json` or `contracts/config/mainnet.json`.
+4. **Wires cross-contract addresses**: `set_kyc_contract`, `set_dispute_contract`,
+   `set_fee_distributor`, `set_escrow_contract`.
+5. **Writes `contracts/deployments/<network>.json`** containing, per contract, the contract id,
+   the WASM hash and the git SHA of the deployed build. The backend reads this file (or the
+   `.env` generated from it) instead of operators copying ids by hand.
+
+Re-running the script without changes performs **no new deployments** — contracts whose
+on-chain WASM hash already matches the local build are skipped.
+
+The script exits non-zero on any failed step and prints which contract failed. `--dry-run`
+prints the planned deploys, initialisations and wiring calls without submitting anything.
+
+Public testnet/mainnet manifests under `contracts/deployments/` are committed (contract ids are
+public); the generated `.deployed_ids.env` is not.
+
 ### Deployer identity setup
 
 **Testnet** — create or import an identity once (the key is read from a prompt/stdin, not argv):
@@ -224,7 +308,14 @@ named Stellar CLI identity (`--source <identity>`).
 ```bash
 stellar keys generate afripay-testnet-deployer --network testnet --fund
 # or: stellar keys add afripay-testnet-deployer --secret-key   (paste key at the prompt)
-SOROBAN_IDENTITY=afripay-testnet-deployer bash deploy.sh
+SOROBAN_IDENTITY=afripay-testnet-deployer bash deploy.sh --network testnet
+```
+
+`--fund` funds the deployer via friendbot. If you created the identity without `--fund`, fund it
+explicitly before deploying:
+
+```bash
+curl "https://friendbot.stellar.org?addr=$(stellar keys address afripay-testnet-deployer)"
 ```
 
 As a testnet-only convenience, `SOROBAN_SECRET_KEY` is still accepted: the script imports it
@@ -238,17 +329,18 @@ EXPECTED_WASM_HASH=<sha256 of audited wasm> SOROBAN_IDENTITY=afripay-mainnet \
   bash deploy.sh --network mainnet --confirm-mainnet
 ```
 
-The script exits non-zero (without writing `.deployed_ids.env`) if the deploy fails, the
-returned contract ID is not a valid `C…` address, or the WASM hash does not match
-`EXPECTED_WASM_HASH` (mandatory on mainnet).
+The script exits non-zero (without writing `deployments/<network>.json` or `.deployed_ids.env`)
+if the deploy fails, the returned contract ID is not a valid `C…` address, or the WASM hash does
+not match `EXPECTED_WASM_HASH` (mandatory on mainnet).
 
 ### Integration tests
 
-`integration-tests/` registers all contracts in a single test `Env` and exercises KYC → escrow →
-release → fee distributor → dispute, recurring payments with a fee, and savings deposit/withdraw:
+`integration-tests/` is a workspace member and registers all contracts in a single test `Env`,
+exercising KYC → escrow → release → fee distributor → dispute, recurring payments with a fee,
+and savings deposit/withdraw. Run it with the rest of the workspace:
 
 ```bash
-cd integration-tests && cargo test
+cd contracts && cargo test --workspace
 ```
 
 See [deploy.sh](./deploy.sh) for detailed deployment instructions and network configuration.
@@ -263,8 +355,8 @@ See [deploy.sh](./deploy.sh) for detailed deployment instructions and network co
 
 ### Testing
 ```bash
-cd <contract-dir>
-cargo test
+cd contracts
+cargo test --workspace
 ```
 
 ### Formatting and linting
@@ -276,16 +368,16 @@ CI enforces both of these across the `contracts/` workspace (formatting style is
 cd contracts
 cargo fmt --all            # apply formatting
 cargo fmt --all -- --check # verify formatting (what CI runs)
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-`integration-tests/` is not a workspace member, so run its lints separately:
-`cd integration-tests && cargo clippy --all-targets -- -D warnings`.
+`integration-tests/`, `afripay-governance` and `afripay-types` are workspace members, so the
+commands above cover them too.
 
 ### Building for Production
 ```bash
-cd <contract-dir>
-cargo build --release --target wasm32-unknown-unknown
+cd contracts
+cargo build --workspace --release --target wasm32-unknown-unknown
 ```
 
 ## Integration

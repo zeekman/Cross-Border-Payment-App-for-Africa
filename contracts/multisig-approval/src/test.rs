@@ -1465,6 +1465,33 @@ fn test_proposal_readable_after_ttl_advance() {
 }
 
 #[test]
+fn test_proposal_survives_past_original_ttl_after_bumps() {
+    // #1611: a proposal touched within its TTL window must remain readable
+    // after the ledger sequence moves past the original TTL, because each
+    // write/read bumps the persistent entry's TTL.
+    let (env, contract_id, approvers, _) = setup(2, 3);
+    let client = MultisigContractClient::new(&env, &contract_id);
+    let tx_id = propose(&env, &contract_id, &approvers.get(0).unwrap());
+
+    // Step the ledger forward in increments smaller than the TTL, touching
+    // the record each time so its TTL is extended.
+    let mut seq: u32 = 1;
+    for _ in 0..5 {
+        seq += 100_000;
+        env.ledger().set_sequence_number(seq);
+        // A read/write on the proposal bumps its persistent TTL.
+        let p = client.get_proposal(&tx_id);
+        assert_eq!(p.status, TxStatus::Pending);
+    }
+
+    // We are now far past the original TTL; the record must still be usable.
+    client.approve(&approvers.get(0).unwrap(), &tx_id);
+    let p = client.get_proposal(&tx_id);
+    assert_eq!(p.approvals, 1);
+    assert_eq!(p.status, TxStatus::Pending);
+}
+
+#[test]
 fn test_propose_signer_change_remove_is_callable_as_impl_method() {
     // Mirror of the Add test but exercises the Remove path, confirming the
     // entire signer-rotation block is inside the impl (not orphaned).

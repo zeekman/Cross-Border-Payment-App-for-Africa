@@ -61,6 +61,31 @@ panic with `arbitrator is a party to this dispute` for such a caller.
   (`SubstituteSuperArbAssigned` event). It panics if the super-arbitrator is not
   actually conflicted or if the substitute is a party.
 
+## Storage & TTL
+
+Soroban persistent entries expire unless their TTL is extended. The contract bumps
+instance storage on every entry point and extends the TTL of each persistent
+per-record key on every write (and on reads where economical), so records stay
+alive as long as they are touched within the TTL window.
+
+| Key | Storage type | TTL policy |
+|---|---|---|
+| `Admin` | Instance | Bumped on every entry point (`bump_instance`) |
+| `Arbitrator` | Instance | Bumped on every entry point (`bump_instance`) |
+| `SuperArbitrator` | Instance | Bumped on every entry point (`bump_instance`) |
+| `FilingFee` | Instance | Bumped on every entry point (`bump_instance`) |
+| `EscrowContract` | Instance | Bumped on every entry point (`bump_instance`) |
+| `DisputeCounter` | Instance | Bumped on every entry point (`bump_instance`) |
+| `Dispute(id)` | Persistent | Extended on every write (`open_dispute`, `submit_evidence`, `cast_vote`, `finalize_resolution`, `resolve_appeal*`, `claim_expired`) and on reads; threshold `TTL_THRESHOLD`, extend-to `TTL_EXTEND_TO` |
+| `Evidence(id, index)` | Persistent | Extended on every write (`submit_evidence`) and on reads (`get_evidence`, `get_agent_evidence`) |
+| `Vote(id, arbitrator)` | Persistent | Extended on every write (`cast_vote`) |
+| `Panel(id)` | Persistent | Extended on every write (`add_panel_arbitrator`, `remove_panel_arbitrator`) and on reads |
+| `Appeal(id)` | Persistent | Extended on every write (`appeal`) and on reads |
+| `SubstituteSuperArb(id)` | Persistent | Extended on every write (`assign_substitute_super_arbitrator`) and on reads |
+
+Anyone may call the contract's `extend_ttl` helper to keep a dispute and its
+associated records alive without mutating state.
+
 ## API
 
 ### `open_dispute(opener, sender, recipient, amount)`

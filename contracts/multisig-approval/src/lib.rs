@@ -429,6 +429,33 @@ impl MultisigContract {
         proposal
     }
 
+    /// Publicly callable TTL extension for a long-lived proposal record
+    /// (issue #1611). Anyone may call this to keep a pending proposal alive
+    /// past its original TTL without waiting for a vote or read.
+    ///
+    /// Panics if the proposal does not exist.
+    pub fn extend_ttl(env: Env, tx_id: u64) {
+        Self::bump_instance(&env);
+        assert!(
+            env.storage().persistent().has(&DataKey::Proposal(tx_id)),
+            "proposal not found"
+        );
+        Self::bump_persistent(&env, &DataKey::Proposal(tx_id));
+    }
+
+    /// Publicly callable TTL extension for a long-lived quorum-change proposal
+    /// record (issue #1611). Anyone may call this.
+    ///
+    /// Panics if the quorum proposal does not exist.
+    pub fn extend_quorum_proposal_ttl(env: Env, id: u64) {
+        Self::bump_instance(&env);
+        assert!(
+            env.storage().persistent().has(&DataKey::QuorumProposal(id)),
+            "quorum proposal not found"
+        );
+        Self::bump_persistent(&env, &DataKey::QuorumProposal(id));
+    }
+
     /// Cancel a pending proposal. Only the original proposer may call this, and only before expiry.
     pub fn cancel_proposal(env: Env, proposer: Address, tx_id: u64) {
         Self::bump_instance(&env);
@@ -771,6 +798,7 @@ impl MultisigContract {
     fn get_pending(env: &Env, tx_id: u64) -> Proposal {
         let proposal: Proposal = env.storage().persistent().get(&DataKey::Proposal(tx_id))
             .expect("proposal not found");
+        Self::bump_persistent(env, &DataKey::Proposal(tx_id));
         assert!(proposal.status == TxStatus::Pending, "not pending");
         assert!(env.ledger().timestamp() < proposal.expires_at, "proposal expired");
         proposal
@@ -779,6 +807,7 @@ impl MultisigContract {
     fn get_pending_quorum(env: &Env, id: u64) -> QuorumChangeProposal {
         let proposal: QuorumChangeProposal = env.storage().persistent().get(&DataKey::QuorumProposal(id))
             .expect("quorum proposal not found");
+        Self::bump_persistent(env, &DataKey::QuorumProposal(id));
         assert!(proposal.status == TxStatus::Pending, "not pending");
         assert!(env.ledger().timestamp() < proposal.expires_at, "proposal expired");
         proposal
@@ -788,9 +817,12 @@ impl MultisigContract {
     /// `DEFAULT_SIGNER_WEIGHT` when no weight has been set. Used by both
     /// execution paths so quorum enforcement is identical (issue #1056).
     fn signer_weight(env: &Env, addr: &Address) -> u32 {
-        env.storage().persistent()
-            .get(&DataKey::SignerWeight(addr.clone()))
-            .unwrap_or(DEFAULT_SIGNER_WEIGHT)
+        let key = DataKey::SignerWeight(addr.clone());
+        let weight = env.storage().persistent().get(&key).unwrap_or(DEFAULT_SIGNER_WEIGHT);
+        if env.storage().persistent().has(&key) {
+            Self::bump_persistent(env, &key);
+        }
+        weight
     }
 
     // ── Issue #760: Off-chain signature aggregation ───────────────────────────
