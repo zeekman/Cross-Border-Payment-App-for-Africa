@@ -199,6 +199,43 @@ The backend maps these codes under `common.codes` in `backend/src/config/contrac
 All contracts publish events with stable topics so the backend indexer
 (`backend/src/jobs/contractEventIndexer.js`) can build history and trigger notifications.
 
+### Event topic convention
+
+New events, and any existing event that is changed, must follow this layout so the indexer can
+filter every contract the same way:
+
+| Position | Contents | Example |
+|---|---|---|
+| `topic[0]` | Contract namespace (`Symbol`, short snake_case) | `Symbol("escrow")`, `Symbol("agent_esc")`, `Symbol("kyc")` |
+| `topic[1]` | Event name in snake_case (`Symbol`) | `fees_withdrawn`, `admin_proposed`, `ms_approved` |
+| `topic[2..]` | Indexed identifiers only (escrow id, user address, tx id) | `escrow_id`, `user` |
+| `data` | `#[contracttype]` struct carrying the full payload | `FeesWithdrawn { admin, amount, recipient }` |
+
+Rules:
+
+- Put identifiers that an indexer filters on in topics; put everything else in `data`. Do not
+  place payload values (tiers, amounts, hashes) in topics.
+- Use `#[contractevent]` (soroban-sdk 22+) where available, so the event appears in the contract spec.
+- Names are snake_case in topics. Rust struct names for `data` stay PascalCase.
+- Changing an event's topics or payload is a breaking change for indexers. Record the old and new
+  names in `contracts/UPGRADING.md` in the same PR.
+
+Example of the target shape for a fee withdrawal: topics `("escrow", "fees_withdrawn")`, data a
+struct with `admin`, `amount` and `recipient` fields.
+
+Events that predate this convention are still emitted with their legacy topics until they are
+migrated. Known legacy shapes the indexer special-cases today, with proposed targets:
+
+| Contract | Legacy topics | Proposed target |
+|---|---|---|
+| `agent-escrow` | `("FeesWithdrawn",)`, `("AgentEscrow", "AdminOverride")`, `("AdminUpdated",)` | `("agent_esc", "fees_withdrawn")`, `("agent_esc", "admin_override")`, `("agent_esc", "admin_updated")` |
+| `kyc-attestation` | `("kyc_revoked", user, tier)`, `("kyc_batch_revoked",)`, `("AttestationRevoked",)`, `("BatchRevocationCompleted",)` | `("kyc", "revoked", user)` with tier in `data`, `("kyc", "batch_revoked")`, `("kyc", "attestation_revoked")`, `("kyc", "batch_revocation_completed")` |
+| `savings-vault` | `("InterestRateUpdated",)` | `("savings", "interest_rate_updated")` |
+
+Until a contract is migrated, its legacy topics remain the source of truth for the indexer. Migrating
+a contract means changing its emitted topics, so it must also update `contracts/UPGRADING.md` and the
+indexer's parsing in the same change.
+
 ### Admin rotation events
 
 | Topic | Payload |
