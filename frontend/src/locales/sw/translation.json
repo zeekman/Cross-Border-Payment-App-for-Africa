@@ -1,4 +1,94 @@
 {
+  "agent": {
+    "nav": "Wakala",
+    "tabs": {
+      "label": "Sehemu za wakala",
+      "queue": "Foleni",
+      "earnings": "Mapato"
+    },
+    "groups": {
+      "awaiting_payout": "Zinasubiri malipo",
+      "partially_paid": "Zimelipwa kwa sehemu",
+      "completed": "Zimekamilika"
+    },
+    "age": {
+      "minutes": "dakika {{count}} zilizopita",
+      "hours": "saa {{count}} zilizopita",
+      "days": "siku {{count}} zilizopita"
+    },
+    "method": {
+      "cash": "Taslimu",
+      "mobile_money": "Pesa za simu",
+      "bank": "Benki"
+    },
+    "offline": {
+      "banner": "Huna mtandao. Uthibitisho unaowasilisha sasa utahifadhiwa na kutumwa ukirudi mtandaoni.",
+      "partialDisabled": "Malipo ya sehemu yanahitaji mtandao."
+    },
+    "sync": {
+      "heading": "{{count}} zinasubiri kusawazishwa",
+      "pending": "Inasubiri kusawazishwa",
+      "failed": "Imeshindwa kusawazishwa. Jaribu tena au futa.",
+      "button": "Sawazisha sasa",
+      "syncing": "Inasawazisha…",
+      "synced": "Uthibitisho wa malipo umesawazishwa.",
+      "discard": "Futa",
+      "discarded": "Uthibitisho uliokuwa kwenye foleni umefutwa."
+    },
+    "queue": {
+      "title": "Escrow zilizokabidhiwa",
+      "loading": "Inapakia…",
+      "refreshing": "Inaonyesha upya…",
+      "pullToRefresh": "Vuta chini kuonyesha upya",
+      "retry": "Jaribu tena",
+      "empty": "Hakuna escrow zilizokabidhiwa kwako kwa sasa.",
+      "unknownRecipient": "Mpokeaji hajulikani"
+    },
+    "detail": {
+      "title": "Escrow",
+      "loading": "Inapakia…",
+      "notFound": "Escrow hii haikuweza kupakiwa.",
+      "back": "Rudi kwenye foleni",
+      "recipient": "Mpokeaji",
+      "breakdown": "Muhtasari wa kiasi",
+      "localAmount": "Kiasi cha ndani",
+      "amount": "Kiasi cha escrow",
+      "fee": "Ada",
+      "released": "Tayari kimelipwa",
+      "remaining": "Kilichobaki",
+      "settled": "Escrow hii imelipwa yote."
+    },
+    "confirm": {
+      "title": "Thibitisha malipo",
+      "method": "Njia ya malipo",
+      "methodPlaceholder": "Chagua njia",
+      "methodRequired": "Chagua njia ya malipo.",
+      "reference": "Namba ya marejeleo",
+      "referenceRequired": "Weka marejeleo ya herufi zisizozidi {{max}}.",
+      "receipt": "Ongeza picha ya risiti (si lazima)",
+      "receiptTooLarge": "Risiti lazima iwe chini ya MB 5.",
+      "submit": "Thibitisha kwa PIN",
+      "submitOffline": "Hifadhi kwa kusawazisha",
+      "success": "Malipo yamethibitishwa.",
+      "queued": "Imehifadhiwa. Inasubiri kusawazishwa ukirudi mtandaoni."
+    },
+    "partial": {
+      "title": "Malipo ya sehemu",
+      "amount": "Kiasi cha kulipa ({{asset}})",
+      "maxHint": "Hadi {{max}}",
+      "invalidAmount": "Weka kiasi kikubwa kuliko 0 na kisichozidi {{max}} {{asset}}.",
+      "submit": "Lipa kwa PIN",
+      "success": "Malipo ya sehemu yamerekodiwa."
+    },
+    "earnings": {
+      "title": "Mapato",
+      "loading": "Inapakia mapato…",
+      "pendingDistribution": "Usambazaji unaosubiri",
+      "pendingHint": "Kutoka kwenye hazina ya mawakala, bado haijasambazwa.",
+      "feesByPeriod": "Ada zilizopatikana kwa kipindi",
+      "empty": "Hakuna ada zilizorekodiwa bado."
+    }
+  },
   "paymentRequest": {
     "requestedBy": "Imeombwa na",
     "unknown": "Mwombaji asiyejulikana",

@@ -4,8 +4,9 @@
  * Thin IndexedDB layer (via `idb`) for AfriPay offline mode.
  *
  * Stores:
- *  - "cache"   : last-known API snapshots  (balance, transaction history)
- *  - "queue"   : outgoing payment requests that failed while offline
+ *  - "cache"        : last-known API snapshots  (balance, transaction history)
+ *  - "queue"        : outgoing payment requests that failed while offline
+ *  - "agentQueue"   : agent payout confirmations captured while offline
  *
  * The service worker handles Background Sync replay automatically.
  * This module is used by React components to read cached data and
@@ -32,7 +33,7 @@ function generateUUID() {
 }
 
 const DB_NAME    = 'afripay-offline';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 /** Lazily-opened singleton promise */
 let _db = null;
@@ -48,6 +49,14 @@ function getDB() {
       // Ordered store for queued payment requests
       if (!db.objectStoreNames.contains('queue')) {
         const store = db.createObjectStore('queue', {
+          keyPath: 'id',
+          autoIncrement: true,
+        });
+        store.createIndex('by_created', 'createdAt');
+      }
+      // Agent payout confirmations captured offline (v2)
+      if (!db.objectStoreNames.contains('agentQueue')) {
+        const store = db.createObjectStore('agentQueue', {
           keyPath: 'id',
           autoIncrement: true,
         });
@@ -244,4 +253,80 @@ export async function clearPaymentQueue() {
 export async function getQueueCount() {
   const db = await getDB();
   return db.count('queue');
+}
+
+// ─── Agent payout confirmation queue ──────────────────────────────────────────
+
+/**
+ * Queue an agent payout confirmation captured while offline. The idempotency
+ * key is generated once here and reused on every replay, so a confirmation
+ * whose response was lost (timeout) can never be recorded twice.
+ *
+ * The PIN is NOT stored: it is verified online when the queue is synced.
+ *
+ * @param {{ escrowId: string, method: string, reference: string, receipt?: Blob|null, idempotencyKey?: string }} entry
+ *   Pass the key of an in-flight request when its response was lost, so the replay reuses it.
+ * @param {{ userId?: string|number }} [options] - defaults to the current queue owner
+ * @returns {Promise<IDBValidKey>}
+ */
+export async function enqueueAgentConfirmation(entry, { userId = _queueOwnerId } = {}) {
+  if (userId == null) {
+    throw new Error('Cannot queue an agent confirmation without a logged-in user');
+  }
+  const db = await getDB();
+  const createdAt = Date.now();
+  return db.add('agentQueue', {
+    escrowId: entry.escrowId,
+    method: entry.method,
+    reference: entry.reference,
+    receipt: entry.receipt ?? null,
+    userId,
+    idempotencyKey: entry.idempotencyKey || generateUUID(), // assigned once, never regenerated on replay
+    createdAt,
+    expiresAt: createdAt + QUEUE_TTL_MS,
+    status: 'pending', // 'pending' | 'syncing' | 'failed'
+  });
+}
+
+/**
+ * Non-expired agent confirmations that belong to `userId`, oldest first.
+ * @param {string|number} userId
+ * @returns {Promise<Array>}
+ */
+export async function getAgentConfirmationsForUser(userId) {
+  if (userId == null) return [];
+  const db = await getDB();
+  const now = Date.now();
+  const items = await db.getAllFromIndex('agentQueue', 'by_created');
+  return items.filter((item) => isOwnedBy(item, userId) && !isExpired(item, now));
+}
+
+/**
+ * Update the status of a queued agent confirmation, keeping its idempotency key.
+ * @param {number} id
+ * @param {'pending'|'syncing'|'failed'} status
+ */
+export async function updateAgentConfirmationStatus(id, status) {
+  const db = await getDB();
+  const entry = await db.get('agentQueue', id);
+  if (!entry) return;
+  await db.put('agentQueue', { ...entry, status });
+}
+
+/**
+ * Remove a queued agent confirmation by id.
+ * @param {number} id
+ */
+export async function removeAgentConfirmation(id) {
+  const db = await getDB();
+  await db.delete('agentQueue', id);
+}
+
+/**
+ * Clear every queued agent confirmation (called on logout so the next user of
+ * the device never inherits them).
+ */
+export async function clearAgentQueue() {
+  const db = await getDB();
+  await db.clear('agentQueue');
 }

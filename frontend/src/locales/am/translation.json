@@ -595,6 +595,96 @@
     "submitFailed": "Failed to open the dispute. Please try again.",
     "back": "Back"
   },
+  "agent": {
+    "nav": "ወኪል",
+    "tabs": {
+      "label": "የወኪል ክፍሎች",
+      "queue": "ወረፋ",
+      "earnings": "ገቢ"
+    },
+    "groups": {
+      "awaiting_payout": "ክፍያ በመጠባበቅ ላይ",
+      "partially_paid": "በከፊል የተከፈለ",
+      "completed": "የተጠናቀቀ"
+    },
+    "age": {
+      "minutes": "ከ{{count}} ደቂቃ በፊት",
+      "hours": "ከ{{count}} ሰዓት በፊት",
+      "days": "ከ{{count}} ቀን በፊት"
+    },
+    "method": {
+      "cash": "ጥሬ ገንዘብ",
+      "mobile_money": "የሞባይል ገንዘብ",
+      "bank": "ባንክ"
+    },
+    "offline": {
+      "banner": "ከመስመር ውጭ ነዎት። አሁን የሚልኩት ማረጋገጫ ተቀምጦ ወደ መስመር ሲመለሱ ይላካል።",
+      "partialDisabled": "በከፊል ክፍያ ግንኙነት ያስፈልጋል።"
+    },
+    "sync": {
+      "heading": "{{count}} ማመሳሰል በመጠባበቅ ላይ",
+      "pending": "ማመሳሰል በመጠባበቅ ላይ",
+      "failed": "ማመሳሰል አልተሳካም። እንደገና ይሞክሩ ወይም ይሰርዙ።",
+      "button": "አሁን አመሳስል",
+      "syncing": "በማመሳሰል ላይ…",
+      "synced": "የክፍያ ማረጋገጫ ተመሳስሏል።",
+      "discard": "ሰርዝ",
+      "discarded": "በወረፋ ያለው ማረጋገጫ ተሰርዟል።"
+    },
+    "queue": {
+      "title": "የተመደቡ ኤስክሮዎች",
+      "loading": "በመጫን ላይ…",
+      "refreshing": "በማደስ ላይ…",
+      "pullToRefresh": "ለማደስ ይጎትቱ",
+      "retry": "እንደገና ይሞክሩ",
+      "empty": "አሁን ለእርስዎ የተመደበ ኤስክሮ የለም።",
+      "unknownRecipient": "ያልታወቀ ተቀባይ"
+    },
+    "detail": {
+      "title": "ኤስክሮ",
+      "loading": "በመጫን ላይ…",
+      "notFound": "ይህ ኤስክሮ ሊጫን አልቻለም።",
+      "back": "ወደ ወረፋ ተመለስ",
+      "recipient": "ተቀባይ",
+      "breakdown": "የመጠን ዝርዝር",
+      "localAmount": "የአካባቢ መጠን",
+      "amount": "የኤስክሮ መጠን",
+      "fee": "ክፍያ",
+      "released": "ቀድሞ የተከፈለ",
+      "remaining": "ቀሪ",
+      "settled": "ይህ ኤስክሮ ሙሉ በሙሉ ተከፍሏል።"
+    },
+    "confirm": {
+      "title": "ክፍያ ያረጋግጡ",
+      "method": "የክፍያ መንገድ",
+      "methodPlaceholder": "መንገድ ይምረጡ",
+      "methodRequired": "የክፍያ መንገድ ይምረጡ።",
+      "reference": "የማጣቀሻ ቁጥር",
+      "referenceRequired": "እስከ {{max}} ቁምፊዎች ያለው ማጣቀሻ ያስገቡ።",
+      "receipt": "የደረሰኝ ፎቶ ያክሉ (ከተፈለገ)",
+      "receiptTooLarge": "ደረሰኙ ከ5 MB ያነሰ መሆን አለበት።",
+      "submit": "በPIN ያረጋግጡ",
+      "submitOffline": "ለማመሳሰል ያስቀምጡ",
+      "success": "ክፍያው ተረጋግጧል።",
+      "queued": "ተቀምጧል። ወደ መስመር ሲመለሱ ማመሳሰል በመጠባበቅ ላይ ነው።"
+    },
+    "partial": {
+      "title": "በከፊል ክፍያ",
+      "amount": "የሚከፈለው መጠን ({{asset}})",
+      "maxHint": "እስከ {{max}}",
+      "invalidAmount": "ከ0 በላይ እና ከ{{max}} {{asset}} የማይበልጥ መጠን ያስገቡ።",
+      "submit": "በPIN ክፈል",
+      "success": "በከፊል ክፍያ ተመዝግቧል።"
+    },
+    "earnings": {
+      "title": "ገቢ",
+      "loading": "ገቢ በመጫን ላይ…",
+      "pendingDistribution": "በመጠባበቅ ላይ ያለ ክፍፍል",
+      "pendingHint": "ከወኪሎች ገንዳ፣ ገና ያልተከፋፈለ።",
+      "feesByPeriod": "በጊዜ ያገኙት ክፍያ",
+      "empty": "እስካሁን ክፍያ አልተመዘገበም።"
+    }
+  },
   "escrow": {
     "title": "Escrow",
     "subtitle": "Hold funds safely until both sides confirm the deal",

@@ -56,6 +56,9 @@ const AdminSupport = React.lazy(() => import("./pages/admin/AdminSupport"));
 const Disputes = React.lazy(() => import("./pages/Disputes"));
 const OpenDispute = React.lazy(() => import("./pages/OpenDispute"));
 const DisputeDetail = React.lazy(() => import("./pages/DisputeDetail"));
+const AgentQueue = React.lazy(() => import("./pages/agent/AgentQueue"));
+const AgentEscrowDetail = React.lazy(() => import("./pages/agent/AgentEscrowDetail"));
+const AgentEarnings = React.lazy(() => import("./pages/agent/AgentEarnings"));
 
 const LoadingFallback = () => (
   <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950">
@@ -80,6 +83,16 @@ function PrivateRoute({ children }) {
   // Onboarding is a per-account prerequisite — incomplete users must finish it first.
   if (user.onboarding_completed === false) {
     return <Navigate to="/" replace />;
+  }
+  return children;
+}
+
+// Agent portal: only accounts with the `agent` role may enter /agent/*.
+function AgentRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return <LoadingFallback />;
+  if (!user || user.role !== "agent") {
+    return <Navigate to="/dashboard" replace />;
   }
   return children;
 }
@@ -207,6 +220,9 @@ function AppRoutes() {
           <Route path="disputes" element={<Suspense fallback={<LoadingFallback />}><Disputes /></Suspense>} />
           <Route path="disputes/new" element={<Suspense fallback={<LoadingFallback />}><OpenDispute /></Suspense>} />
           <Route path="disputes/:id" element={<Suspense fallback={<LoadingFallback />}><DisputeDetail /></Suspense>} />
+          <Route path="agent" element={<AgentRoute><Suspense fallback={<LoadingFallback />}><AgentQueue /></Suspense></AgentRoute>} />
+          <Route path="agent/escrows/:id" element={<AgentRoute><Suspense fallback={<LoadingFallback />}><AgentEscrowDetail /></Suspense></AgentRoute>} />
+          <Route path="agent/earnings" element={<AgentRoute><Suspense fallback={<LoadingFallback />}><AgentEarnings /></Suspense></AgentRoute>} />
           <Route
             path="admin"
             element={

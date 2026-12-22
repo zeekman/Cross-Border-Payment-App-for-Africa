@@ -319,6 +319,96 @@
     "error": "Failed to save money",
     "invalid_amount": "Enter a valid amount with up to 7 decimal places"
   },
+  "agent": {
+    "nav": "Agent",
+    "tabs": {
+      "label": "Agent sections",
+      "queue": "Queue",
+      "earnings": "Earnings"
+    },
+    "groups": {
+      "awaiting_payout": "Awaiting payout",
+      "partially_paid": "Partially paid",
+      "completed": "Completed"
+    },
+    "age": {
+      "minutes": "{{count}} min ago",
+      "hours": "{{count}}h ago",
+      "days": "{{count}}d ago"
+    },
+    "method": {
+      "cash": "Cash",
+      "mobile_money": "Mobile money",
+      "bank": "Bank"
+    },
+    "offline": {
+      "banner": "You're offline. Confirmations you submit now are saved and sent when you're back online.",
+      "partialDisabled": "Partial payouts need a connection."
+    },
+    "sync": {
+      "heading": "{{count}} pending sync",
+      "pending": "Pending sync",
+      "failed": "Failed to sync. Retry or discard.",
+      "button": "Sync now",
+      "syncing": "Syncing…",
+      "synced": "Payout confirmation synced.",
+      "discard": "Discard",
+      "discarded": "Queued confirmation discarded."
+    },
+    "queue": {
+      "title": "Assigned escrows",
+      "loading": "Loading…",
+      "refreshing": "Refreshing…",
+      "pullToRefresh": "Pull to refresh",
+      "retry": "Try again",
+      "empty": "No escrows are assigned to you right now.",
+      "unknownRecipient": "Unknown recipient"
+    },
+    "detail": {
+      "title": "Escrow",
+      "loading": "Loading…",
+      "notFound": "This escrow could not be loaded.",
+      "back": "Back to queue",
+      "recipient": "Recipient",
+      "breakdown": "Amount breakdown",
+      "localAmount": "Local amount",
+      "amount": "Escrow amount",
+      "fee": "Fee",
+      "released": "Already paid out",
+      "remaining": "Remaining",
+      "settled": "This escrow is fully paid out."
+    },
+    "confirm": {
+      "title": "Confirm payout",
+      "method": "Payout method",
+      "methodPlaceholder": "Select a method",
+      "methodRequired": "Choose a payout method.",
+      "reference": "Reference number",
+      "referenceRequired": "Enter a reference of up to {{max}} characters.",
+      "receipt": "Add receipt photo (optional)",
+      "receiptTooLarge": "Receipt must be 5 MB or smaller.",
+      "submit": "Confirm with PIN",
+      "submitOffline": "Save for sync",
+      "success": "Payout confirmed.",
+      "queued": "Saved. Pending sync until you're back online."
+    },
+    "partial": {
+      "title": "Partial payout",
+      "amount": "Amount to pay out ({{asset}})",
+      "maxHint": "Up to {{max}}",
+      "invalidAmount": "Enter an amount above 0 and no more than {{max}} {{asset}}.",
+      "submit": "Pay out with PIN",
+      "success": "Partial payout recorded."
+    },
+    "earnings": {
+      "title": "Earnings",
+      "loading": "Loading earnings…",
+      "pendingDistribution": "Pending distribution",
+      "pendingHint": "From the agent pool, not yet distributed.",
+      "feesByPeriod": "Fees earned by period",
+      "empty": "No fees recorded yet."
+    }
+  },
   "escrow": {
     "created": "Escrow created successfully",
     "create_failed": "Failed to create escrow",

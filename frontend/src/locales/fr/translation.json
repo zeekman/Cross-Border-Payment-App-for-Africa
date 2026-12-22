@@ -275,6 +275,96 @@
     "avatar_failed": "Échec de la mise à jour de la photo de profil",
     "password_changed": "Mot de passe modifié avec succès"
   },
+  "agent": {
+    "nav": "Agent",
+    "tabs": {
+      "label": "Sections agent",
+      "queue": "File d'attente",
+      "earnings": "Gains"
+    },
+    "groups": {
+      "awaiting_payout": "En attente de paiement",
+      "partially_paid": "Partiellement payé",
+      "completed": "Terminé"
+    },
+    "age": {
+      "minutes": "il y a {{count}} min",
+      "hours": "il y a {{count}} h",
+      "days": "il y a {{count}} j"
+    },
+    "method": {
+      "cash": "Espèces",
+      "mobile_money": "Mobile money",
+      "bank": "Banque"
+    },
+    "offline": {
+      "banner": "Vous êtes hors ligne. Les confirmations envoyées maintenant sont enregistrées et transmises dès le retour de la connexion.",
+      "partialDisabled": "Les paiements partiels nécessitent une connexion."
+    },
+    "sync": {
+      "heading": "{{count}} en attente de synchronisation",
+      "pending": "En attente de synchronisation",
+      "failed": "Échec de la synchronisation. Réessayez ou supprimez.",
+      "button": "Synchroniser",
+      "syncing": "Synchronisation…",
+      "synced": "Confirmation de paiement synchronisée.",
+      "discard": "Supprimer",
+      "discarded": "Confirmation en file d'attente supprimée."
+    },
+    "queue": {
+      "title": "Escrows assignés",
+      "loading": "Chargement…",
+      "refreshing": "Actualisation…",
+      "pullToRefresh": "Tirez pour actualiser",
+      "retry": "Réessayer",
+      "empty": "Aucun escrow ne vous est assigné pour le moment.",
+      "unknownRecipient": "Destinataire inconnu"
+    },
+    "detail": {
+      "title": "Escrow",
+      "loading": "Chargement…",
+      "notFound": "Cet escrow n'a pas pu être chargé.",
+      "back": "Retour à la file",
+      "recipient": "Destinataire",
+      "breakdown": "Détail des montants",
+      "localAmount": "Montant local",
+      "amount": "Montant de l'escrow",
+      "fee": "Frais",
+      "released": "Déjà versé",
+      "remaining": "Restant",
+      "settled": "Cet escrow est entièrement versé."
+    },
+    "confirm": {
+      "title": "Confirmer le paiement",
+      "method": "Mode de paiement",
+      "methodPlaceholder": "Choisir un mode",
+      "methodRequired": "Choisissez un mode de paiement.",
+      "reference": "Numéro de référence",
+      "referenceRequired": "Saisissez une référence de {{max}} caractères maximum.",
+      "receipt": "Ajouter une photo du reçu (facultatif)",
+      "receiptTooLarge": "Le reçu doit faire 5 Mo maximum.",
+      "submit": "Confirmer avec le PIN",
+      "submitOffline": "Enregistrer pour synchronisation",
+      "success": "Paiement confirmé.",
+      "queued": "Enregistré. En attente de synchronisation au retour de la connexion."
+    },
+    "partial": {
+      "title": "Paiement partiel",
+      "amount": "Montant à verser ({{asset}})",
+      "maxHint": "Jusqu'à {{max}}",
+      "invalidAmount": "Saisissez un montant supérieur à 0 et au plus {{max}} {{asset}}.",
+      "submit": "Verser avec le PIN",
+      "success": "Paiement partiel enregistré."
+    },
+    "earnings": {
+      "title": "Gains",
+      "loading": "Chargement des gains…",
+      "pendingDistribution": "Distribution en attente",
+      "pendingHint": "Depuis le pool des agents, pas encore distribué.",
+      "feesByPeriod": "Frais gagnés par période",
+      "empty": "Aucun frais enregistré pour le moment."
+    }
+  },
   "escrow": {
     "created": "Séquestre créé avec succès",
     "create_failed": "Échec de la création du séquestre",

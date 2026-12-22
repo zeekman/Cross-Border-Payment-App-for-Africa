@@ -7,6 +7,7 @@ import {
   setQueueOwner,
   purgeStaleQueuedPayments,
   clearPaymentQueue,
+  clearAgentQueue,
 } from '../utils/offlineDB';
 
 function maskWalletAddress(address) {
@@ -116,6 +117,8 @@ export function AuthProvider({ children }) {
     // Pending offline payments belong to this user — never leave them for the
     // next person who logs in on this device.
     await clearPaymentQueue().catch(() => {});
+    // Same for agent payout confirmations captured offline.
+    await clearAgentQueue().catch(() => {});
     // Never leave cached API responses for the next user on this device.
     if (typeof caches !== 'undefined') {
       await caches.keys()
