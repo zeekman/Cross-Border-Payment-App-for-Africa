@@ -61,15 +61,15 @@ Events are structured `#[contracttype]` payloads with the user in the topics so 
 | --- | --- | --- |
 | `kyc_attested` | `("kyc_attested", user, tier)` | `{ admin, kyc_hash, attested_at, expires_at, is_renewal }` |
 | `kyc_renewed` | `("kyc_renewed", user, tier)` | `{ admin, kyc_hash, attested_at, expires_at, is_renewal }` |
-| `kyc_revoked` | `("kyc_revoked", user, tier)` | `{ admin, revoked_at, revocation_count }` |
-| `kyc_batch_revoked` | `("kyc_batch_revoked")` | `{ admin, count }` |
+| `kyc_revoked` | `("kyc_revoked", user, tier)` | `{ user, tier, admin, revoked_at, revocation_count }` |
+| `kyc_batch_revoked` | `("kyc_batch_revoked")` | `{ admin, count, revoked_at }` |
 
 Notes for consumers:
 
 - `is_renewal` distinguishes a fresh attestation from a renewal of an existing one.
 - `kyc_hash` is the SHA-256 commitment to the KYC evidence; auditors can prove which evidence hash was attested at a given time from the event log alone.
 - `revocation_count` lets indexers track repeat revocations per user.
-- `kyc_batch_revoked` is emitted once per batch call (`batch_revoke` / `batch_revoke_all_tiers`); both paths emit the same events: `kyc_revoked` and `AttestationRevoked` per revoked record, then `kyc_batch_revoked` and `BatchRevocationCompleted`; per-user details are available from the corresponding `kyc_revoked` events.
+- Each revoked `(user, tier)` record emits exactly one `kyc_revoked` event. Each `batch_revoke` / `batch_revoke_all_tiers` call then emits exactly one `kyc_batch_revoked` summary, so a batch of N revocations emits N + 1 events. Count revocations from `kyc_revoked`; do not add `kyc_batch_revoked.count` on top of them.
 
 The backend `contractEventIndexer.js` is updated in a linked backend issue to consume this schema.
 

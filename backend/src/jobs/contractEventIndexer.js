@@ -277,8 +277,11 @@ function normalizeEventName(name) {
  * New schema (issue #1455):
  *   ("kyc_attested", user, tier)  -> { admin, kyc_hash, attested_at, expires_at, is_renewal }
  *   ("kyc_renewed", user, tier)   -> { admin, kyc_hash, attested_at, expires_at, is_renewal }
- *   ("kyc_revoked", user, tier)   -> { admin, revoked_at, revocation_count }
- *   ("kyc_batch_revoked")         -> { admin, count }
+ *   ("kyc_revoked", user, tier)   -> { user, tier, admin, revoked_at, revocation_count }
+ *   ("kyc_batch_revoked")         -> { admin, count, revoked_at }
+ *
+ * One kyc_revoked per revoked record and one kyc_batch_revoked per batch call;
+ * count per-user revocations from kyc_revoked only.
  *
  * Returns null when the event is not a known kyc-attestation event.
  */
@@ -295,9 +298,9 @@ function extractKycAttestationPayload(eventName, topics, data) {
   if (Array.isArray(data)) {
     // Fallback for vec-encoded payloads: positional fields per event.
     const fields = eventName === 'kyc_revoked'
-      ? ['admin', 'revoked_at', 'revocation_count']
+      ? ['user', 'tier', 'admin', 'revoked_at', 'revocation_count']
       : eventName === 'kyc_batch_revoked'
-        ? ['admin', 'count']
+        ? ['admin', 'count', 'revoked_at']
         : ['admin', 'kyc_hash', 'attested_at', 'expires_at', 'is_renewal'];
     fields.forEach((field, i) => {
       if (i < data.length) payload[field] = data[i];
@@ -325,6 +328,7 @@ function extractKycAttestationPayload(eventName, topics, data) {
   } else if (eventName === 'kyc_batch_revoked') {
     normalized.admin = payload.admin ?? null;
     normalized.count = payload.count ?? null;
+    normalized.revoked_at = payload.revoked_at ?? null;
   }
 
   return normalized;
