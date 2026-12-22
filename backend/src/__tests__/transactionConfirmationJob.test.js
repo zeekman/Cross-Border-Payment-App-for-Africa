@@ -25,7 +25,9 @@ describe('transaction confirmation reconciliation', () => {
     await reconcileTransactionConfirmations();
 
     expect(withFallback).toHaveBeenCalledTimes(1);
-    expect(db.query).toHaveBeenCalledTimes(1);
+    // claim + release of the lease (row stays confirming for the next run)
+    expect(db.query).toHaveBeenCalledTimes(2);
+    expect(db.query.mock.calls[1][0]).toContain('claimed_by = NULL');
   });
 
   test('a found successful transaction is marked completed', async () => {
@@ -58,5 +60,40 @@ describe('transaction confirmation reconciliation', () => {
 
     expect(db.query).toHaveBeenCalledTimes(2);
     expect(db.query.mock.calls[1][1]).toEqual(['tx-3', 'failed']);
+  });
+
+  test('rows are claimed atomically with SKIP LOCKED and a lease', async () => {
+    await reconcileTransactionConfirmations();
+
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('FOR UPDATE SKIP LOCKED');
+    expect(sql).toContain('claimed_by = $2');
+    expect(sql).toContain('claimed_at = NOW()');
+    expect(sql).toContain('RETURNING');
+    expect(params[2]).toBe(100);
+  });
+
+  test('two concurrent workers each process a disjoint claimed batch exactly once', async () => {
+    const backlog = [
+      { id: 'tx-a', tx_hash: 'a'.repeat(64), confirmation_expires_at: null },
+      { id: 'tx-b', tx_hash: 'b'.repeat(64), confirmation_expires_at: null },
+    ];
+    // Simulate SKIP LOCKED: the first claim takes tx-a, the second takes tx-b.
+    db.query
+      .mockResolvedValueOnce({ rows: [backlog[0]] })
+      .mockResolvedValueOnce({ rows: [backlog[1]] })
+      .mockResolvedValue({ rows: [] });
+    withFallback.mockResolvedValue({ successful: true });
+
+    await Promise.all([
+      reconcileTransactionConfirmations(),
+      reconcileTransactionConfirmations(),
+    ]);
+
+    expect(withFallback).toHaveBeenCalledTimes(2);
+    const finalised = db.query.mock.calls
+      .filter(([sql]) => sql.includes('SET status = $2'))
+      .map(([, params]) => params[0]);
+    expect(finalised.sort()).toEqual(['tx-a', 'tx-b']);
   });
 });

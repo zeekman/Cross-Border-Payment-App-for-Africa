@@ -1,4 +1,5 @@
 const fs = require('fs');
+const path = require('path');
 const router = require('express').Router();
 const { body, param, validationResult } = require('express-validator');
 const rateLimit = require('express-rate-limit');
@@ -13,6 +14,36 @@ const {
   addUserMessage,
   closeTicket,
 } = require('../controllers/supportController');
+
+const MAX_MESSAGE_LENGTH = 5000;
+const MAX_DESCRIPTION_LENGTH = 2000;
+const MAX_ATTACHMENTS_PER_TICKET = 3;
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+// Strip any HTML/rich text so message bodies are stored as plain text.
+const toPlainText = (value) => {
+  if (typeof value !== 'string') return value;
+  return value
+    .replace(/<[^>]*>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+};
+
+// Headers applied to every served attachment so it can never execute in the
+// application origin.
+const setAttachmentHeaders = (res, filename) => {
+  const safeName = path.basename(filename).replace(/[^A-Za-z0-9._-]/g, '_');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'none'; img-src 'self' data:; style-src 'none'; script-src 'none'; object-src 'none'; frame-ancestors 'none'; sandbox"
+  );
+  res.setHeader('Cache-Control', 'private, no-store');
+};
 
 const validate = (req, res, next) => {
   const errors = validationResult(req);
@@ -182,15 +213,22 @@ router.use(readLimiter);
 router.post(
   '/tickets',
   ticketCreationLimiter,
-  supportUpload,
+  supportUpload({
+    maxFiles: MAX_ATTACHMENTS_PER_TICKET,
+    maxFileSize: MAX_ATTACHMENT_BYTES,
+    rejectSvg: true,
+    rejectHtml: true,
+    scanMalware: true,
+  }),
   [
     body('type').notEmpty().withMessage('type is required'),
     body('description')
       .trim()
+      .customSanitizer(toPlainText)
       .notEmpty()
       .withMessage('description is required')
-      .isLength({ max: 2000 })
-      .withMessage('description must be under 2000 characters'),
+      .isLength({ max: MAX_DESCRIPTION_LENGTH })
+      .withMessage(`description must be under ${MAX_DESCRIPTION_LENGTH} characters`),
     body('transaction_id')
       .optional({ checkFalsy: true })
       .isUUID()
@@ -209,22 +247,33 @@ router.get('/tickets', listTickets);
 const ticketIdParam = param('id').isInt({ min: 1 }).withMessage('id must be a positive integer');
 const messageBody = body('body')
   .trim()
+  .customSanitizer(toPlainText)
   .notEmpty()
   .withMessage('body is required')
-  .isLength({ max: 5000 })
-  .withMessage('body must be under 5000 characters');
+  .isLength({ max: MAX_MESSAGE_LENGTH })
+  .withMessage(`body must be under ${MAX_MESSAGE_LENGTH} characters`);
 
 router.get('/tickets/:id', [ticketIdParam], validate, getTicket);
 router.post('/tickets/:id/messages', [ticketIdParam, messageBody], validate, addUserMessage);
 router.post('/tickets/:id/close', [ticketIdParam], validate, closeTicket);
 
+// Attachments are served from a dedicated path that forces a download and
+// applies a restrictive CSP so uploaded content cannot run in the app origin.
 router.get(
   '/tickets/:id/attachments/:filename',
   [
     param('id').isInt({ min: 1 }).withMessage('id must be a positive integer'),
-    param('filename').notEmpty().withMessage('filename is required'),
+    param('filename')
+      .notEmpty()
+      .withMessage('filename is required')
+      .matches(/^[A-Za-z0-9._-]+$/)
+      .withMessage('filename contains invalid characters'),
   ],
   validate,
+  (req, res, next) => {
+    setAttachmentHeaders(res, req.params.filename);
+    next();
+  },
   getAttachment
 );
 

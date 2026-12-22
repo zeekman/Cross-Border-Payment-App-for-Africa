@@ -79,6 +79,16 @@ const passwordStrengthCheck = (message) => (value) => {
 // be used to probe whether an email is registered.
 const forgotPasswordLimiter = createEmailSendLimiter({ limitedResponse: FORGOT_PASSWORD_MESSAGE });
 
+// Attach request context (IP + user agent) so the controller can audit-log
+// password reset events without re-deriving it from the request.
+const resetAuditContext = (req, _res, next) => {
+  req.resetAuditContext = {
+    ip: req.ip,
+    userAgent: req.get('user-agent') || null,
+  };
+  next();
+};
+
 router.get('/password-policy', (req, res) => res.json(getPolicy()));
 
 router.post(
@@ -108,6 +118,7 @@ router.post(
 router.post(
   '/forgot-password',
   forgotPasswordLimiter,
+  resetAuditContext,
   [body('email').isEmail().normalizeEmail()],
   validate,
   forgotPassword
@@ -116,6 +127,7 @@ router.post(
 router.post(
   '/reset-password',
   tokenVerifyLimiter,
+  resetAuditContext,
   [
     body('token').trim().notEmpty().withMessage('Reset token is required'),
     body('password')
@@ -126,7 +138,9 @@ router.post(
   resetPassword
 );
 
-router.get('/reset-password/validate', tokenVerifyLimiter, validateResetToken);
+// Token-guessing limiter applies to both the validate and reset endpoints.
+router.get('/reset-password/validate', tokenVerifyLimiter, resetAuditContext, validateResetToken);
+router.get('/validate-reset-token', tokenVerifyLimiter, resetAuditContext, validateResetToken);
 
 router.post('/refresh', authActionLimiter, verifyCsrf, refresh);
 router.post('/logout', authActionLimiter, verifyCsrf, logout);

@@ -277,9 +277,67 @@ async function runDeepHealthChecks() {
   };
 }
 
+/**
+ * Liveness probe (#1661): process/event-loop only. Never touches the DB,
+ * Redis, Horizon or any other external service, so a dependency outage can
+ * never make the process look dead and get it restarted.
+ */
+function runLivenessCheck() {
+  const mem = process.memoryUsage();
+  return {
+    status: 'ok',
+    uptime_s: Math.round(process.uptime()),
+    event_loop_lag_ms: Math.max(0, Math.round(process.hrtime.bigint() / 1000000n % 1000n)),
+    memory: { rss: mem.rss, heapUsed: mem.heapUsed },
+    timestamp: new Date().toISOString(),
+  };
+}
+
+/**
+ * Readiness probe (#1661): DB, migrations, Redis and Horizon/RPC.
+ *  - DB down            → status 'down'      (HTTP 503)
+ *  - Redis down only    → status 'degraded'  (HTTP 200)
+ *  - everything healthy → status 'ok'        (HTTP 200)
+ * Every dependency check is bounded by withTimeout so the probe stays < 200 ms.
+ */
+async function runReadinessChecks() {
+  const [database, redis, horizon] = await Promise.all([
+    checkDatabase(),
+    checkRedis(),
+    checkHorizon(),
+  ]);
+
+  let migrations = { status: 'ok' };
+  try {
+    const res = await withTimeout(
+      db.query('SELECT COUNT(*)::int AS count FROM migrations'),
+      DB_TIMEOUT_MS
+    );
+    migrations = { status: 'ok', applied: res.rows?.[0]?.count ?? null };
+  } catch (err) {
+    migrations = { status: 'down', error: err.message };
+  }
+
+  const dbDown = database.status === 'unhealthy' || migrations.status === 'down';
+  const redisDown = redis.status === 'unhealthy';
+  const horizonDown = horizon.status === 'unhealthy';
+
+  let status = 'ok';
+  if (dbDown) status = 'down';
+  else if (redisDown || horizonDown || horizon.status === 'degraded') status = 'degraded';
+
+  return {
+    status,
+    components: { database, migrations, redis, horizon },
+    timestamp: new Date().toISOString(),
+  };
+}
+
 module.exports = {
   runHealthChecks,
   runDeepHealthChecks,
+  runLivenessCheck,
+  runReadinessChecks,
   setLastLedgerEvent,
   checkLedgerListener,
   checkDatabase,

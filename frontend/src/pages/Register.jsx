@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { getRegisterPasswordStrength, getPasswordChecklist, getPasswordError, getEmailError } from '../utils/passwordValidator';
 import { usePasswordPolicy } from '../hooks/usePasswordPolicy';
 import { apiErrorMessage } from '../utils/apiError';
+import { StrKey } from '@stellar/stellar-sdk';
 
 export default function Register() {
   const { register } = useAuth();
@@ -70,9 +71,8 @@ export default function Register() {
     }
 
     if (showImport && secretKey) {
-      // Validate Stellar secret key: starts with 'S', 56 chars, base32
-      const isValid = /^S[A-Z2-7]{55}$/.test(secretKey);
-      if (!isValid) {
+      // Validate Stellar secret key client-side before submission
+      if (!StrKey.isValidEd25519SecretSeed(secretKey)) {
         setSecretKeyError(t('register.invalid_secret_key'));
         return;
       }
@@ -84,6 +84,10 @@ export default function Register() {
       const refCode = searchParams.get('ref');
       if (refCode) payload.referral_code = refCode;
       const res = await register(payload);
+      // Never keep the raw secret key in component state after submission
+      setSecretKey('');
+      setShowSecretKey(false);
+      setSecretKeyError('');
       toast.success(t('register.success'));
       // If phone was provided, show verification step (issue #478)
       if (form.phone && form.phone.trim()) {
@@ -303,33 +307,30 @@ export default function Register() {
             )}
           </div>
 
-          <div>
-          <button
-            type="submit"
-            data-testid="register-submit"
-            disabled={submitDisabled}
-            className="w-full bg-primary-500 hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-3.5 rounded-xl transition-colors mt-2"
-          >
-            {loading ? t('register.submitting') : t('register.submit')}
-          </button>
-
           {/* Import existing wallet */}
           <div className="border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden">
             <button
               type="button"
-              onClick={() => setShowImport(!showImport)}
-              className="text-sm text-primary-500 flex items-center gap-1"
+              data-testid="register-import-toggle"
+              aria-expanded={showImport}
+              onClick={() => {
+                setShowImport((prev) => {
+                  const next = !prev;
+                  if (!next) {
+                    // Clear secret state when the section is collapsed
+                    setSecretKey('');
+                    setShowSecretKey(false);
+                    setSecretKeyError('');
+                  }
+                  return next;
+                });
+              }}
+              className="w-full px-4 py-3 text-sm text-primary-500 flex items-center justify-between gap-1"
             >
               <span>{t('register.import_wallet')}</span>
               {showImport ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-              {t('register.import_wallet')}
             </button>
             {showImport && (
-              <div className="mt-2">
-                <div className="relative">
-                  <input
-                    type={showSecretKey ? 'text' : 'password'}
-                    placeholder="S..."
               <div className="px-4 pb-4 space-y-2 bg-gray-50 dark:bg-gray-800/50">
                 <p className="text-xs text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-500/10 border border-yellow-200 dark:border-yellow-500/30 rounded-lg p-2">
                   {t('register.secret_key_warning')}
@@ -340,6 +341,10 @@ export default function Register() {
                     data-testid="register-secret-key"
                     placeholder={t('register.secret_key_placeholder')}
                     value={secretKey}
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     onChange={(e) => {
                       setSecretKey(e.target.value);
                       setSecretKeyError('');
@@ -348,8 +353,7 @@ export default function Register() {
                   />
                   <button
                     type="button"
-                    onClick={() => setShowSecretKey(!showSecretKey)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                    data-testid="register-secret-key-toggle"
                     onClick={() => setShowSecretKey((v) => !v)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-white transition-colors"
                     aria-label={showSecretKey ? t('register.hide_secret_key') : t('register.show_secret_key')}
@@ -358,7 +362,7 @@ export default function Register() {
                   </button>
                 </div>
                 {secretKeyError && (
-                  <p className="text-xs text-red-500 mt-1 flex items-center gap-1">
+                  <p className="text-xs text-red-500 mt-1 flex items-center gap-1" data-testid="register-secret-key-error">
                     <AlertCircle size={12} /> {secretKeyError}
                   </p>
                 )}
@@ -368,10 +372,11 @@ export default function Register() {
 
           <button
             type="submit"
+            data-testid="register-submit"
             disabled={submitDisabled}
-            className="w-full bg-primary-500 hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-xl py-3 transition-colors"
+            className="w-full bg-primary-500 hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-3.5 rounded-xl transition-colors mt-2"
           >
-            {loading ? t('common.loading') : t('register.submit')}
+            {loading ? t('register.submitting') : t('register.submit')}
           </button>
         </form>
 

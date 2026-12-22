@@ -202,29 +202,31 @@
     "toast_success": "An aika biyan kuɗi cikin nasara!",
     "toast_error": "An kasa aika biyan kuɗi. Da fatan a sake gwadawa.",
     "toast_invalid_address": "Da fatan a shigar da ingantaccen adireshin Stellar",
-    "toast_invalid_amount": "Shigar da ingantaccen adadi mai har zuwa lambobi 7 bayan aya"
+    "toast_invalid_amount": "Shigar da ingantaccen adadi mai har zuwa lambobi 7 bayan aya",
+    "confirm_total": "Jimla:",
+    "invalid_amount": "Shigar da ingantaccen adadi mai har zuwa lambobi 7 bayan aya"
   },
   "auth": {
     "setup_pin_title": "Saita PIN na Ma'amala",
-    "pin_create_desc": "Ka karantawa PIN 4-6 jiya domin ba da izin jajiya",
-    "pin_confirm_desc": "Tabbatar da PIN nka",
+    "pin_create_desc": "Ƙirƙiri PIN mai lambobi 4-6 don ba da izinin ma'amaloli",
+    "pin_confirm_desc": "Tabbatar da PIN ɗinka",
     "pin_label": "PIN",
-    "pin_format_error": "PIN dole ya kasance 4-6 jiya",
-    "pin_format_help": "Yi amfani da 4 zuwa 6 jiya kawai",
+    "pin_format_error": "PIN dole ya kasance lambobi 4-6",
+    "pin_format_help": "Yi amfani da lambobi 4 zuwa 6 kawai",
     "pin_you_entered": "PIN da ka shigar da shi",
     "pin_confirm_label": "Tabbatar da PIN",
-    "pin_mismatch_error": "PINs ba su dace ba. Sai batta.",
-    "pin_set_success": "PIN an saita shi!",
-    "pin_error": "An kasa saitawa PIN",
-    "pin_warning": "Ka tuna PIN nka. Ba zaka iya dawo da shi ba.",
+    "pin_mismatch_error": "PIN ɗin ba su dace ba. Sake gwadawa.",
+    "pin_set_success": "An saita PIN!",
+    "pin_error": "An kasa saita PIN",
+    "pin_warning": "Ka tuna PIN ɗinka. Ba za ka iya dawo da shi ba.",
     "pin_confirm_button": "Tabbatar da PIN",
-    "verify_pin_title": "Tabbatar Ma'amala",
-    "confirming_transaction": "Tabbatar wannan ma'amala:",
-    "pin_verified": "PIN an tabbatar da shi! Aika jajiya...",
-    "pin_max_attempts": "Kokarin da yawa ba su nasara ba. Sai batta sannan.",
-    "pin_attempts_remaining": "{{remaining}} kokarin da suka rage",
+    "verify_pin_title": "Tabbatar da Ma'amala",
+    "confirming_transaction": "Tabbatar da wannan ma'amala:",
+    "pin_verified": "An tabbatar da PIN! Ana aikawa...",
+    "pin_max_attempts": "Ƙoƙari da yawa sun gaza. Sake gwadawa daga baya.",
+    "pin_attempts_remaining": "Saura ƙoƙari {{remaining}}",
     "pin_verify_button": "Tabbatar da Aika",
-    "pin_security_note": "Ba a aiko PIN nka ko ajiya shi a saerve namu ba"
+    "pin_security_note": "Ba a aika PIN ɗinka ko adana shi a sabar mu ba"
   },
   "receive": {
     "title": "Karɓi Kuɗi",
@@ -322,7 +324,7 @@
     "later": "Daga baya",
     "updateNow": "Sabunta yanzu",
     "notFoundTitle": "404 — Ba a sami shafin ba",
-    "notFoundBody": "Ba mu sami ba",
+    "notFoundBody": "Ba mu sami shafin da kake nema ba.",
     "notFoundHint": "Wataƙila an mayar da shi ko hanyar haɗin ta tsufa.",
     "goDashboard": "Je zuwa Dashboard",
     "goLogin": "Je zuwa Shiga",
@@ -351,6 +353,7 @@
     "save": "Ajiya",
     "receive": "Karɓa",
     "escrow": "Escrow",
+    "disputes": "Takaddama",
     "history": "Tarihi",
     "profile": "Bayanan martaba",
     "admin": "Mai gudanarwa"
@@ -579,7 +582,41 @@
     "disclaimer": "Ana amfani da bayananka kawai don tabbatar da ainihi kamar yadda dokokin kuɗi suka buƙata. Ba a taɓa adana ainihin takardun shaida a ma'ajin bayananmu ba.",
     "submit": "Aika don tabbatarwa",
     "submitted": "An aika KYC cikin nasara. Za mu duba aikace-aikacenka nan ba da jimawa ba.",
-    "submitFailed": "Aikawa ya gaza. Da fatan a sake gwadawa."
+    "submitFailed": "Aikawa ya gaza. Da fatan a sake gwadawa.",
+    "validationSummary": "Da fatan a gyara wuraren da aka haskaka sannan a sake gwadawa."
+  },
+  "disputes": {
+    "openTitle": "Buɗe takaddama",
+    "openSubtitle": "Ka bayyana abin da ya faru game da wannan escrow.",
+    "escrowLabel": "Escrow",
+    "amount": "Adadi",
+    "agent": "Wakili",
+    "confirmedAt": "An tabbatar a",
+    "deadline": "Ƙarshen lokacin ƙalubale",
+    "missingEscrow": "An rasa ID na escrow. Da fatan a buɗe wannan shafin daga escrow ɗinka.",
+    "unknownEscrow": "Ba a sami wannan escrow ba.",
+    "loadFailed": "An kasa loda bayanan escrow.",
+    "reasonLabel": "Dalilin takaddama",
+    "reasonNotReceived": "Ban karɓa ba",
+    "reasonPartial": "An karɓi kaɗan kawai",
+    "reasonWrongRecipient": "An aika zuwa wanda bai dace ba",
+    "reasonOther": "Wani dalili",
+    "descriptionLabel": "Bayani",
+    "descriptionPlaceholder": "Ka bayyana abin da ya faru...",
+    "descriptionTooShort": "Da fatan a rubuta bayani na aƙalla haruffa 20.",
+    "evidenceLabel": "Shaida",
+    "evidenceHint": "Haɗe-haɗe (fayiloli 3 na PNG, JPEG ko PDF, MB 5 kowanne)",
+    "filingFee": "Kuɗin shigar da ƙara",
+    "balance": "Ma'aunin kuɗinka",
+    "insufficientBalance": "Ba ka da isasshen kuɗi don biyan kuɗin shigar da ƙara.",
+    "deadlinePassed": "Lokacin ƙalubale ya ƙare. Ba za a iya buɗe takaddama ba.",
+    "confirmTitle": "Tabbatar da takaddama",
+    "confirmBody": "Za a cire kuɗin shigar da ƙara kuma a buɗe takaddama. Ci gaba?",
+    "pinLabel": "PIN",
+    "submit": "Buɗe takaddama",
+    "submitting": "Ana buɗewa...",
+    "success": "An buɗe takaddama.",
+    "submitFailed": "An kasa buɗe takaddama. Da fatan a sake gwadawa."
   },
   "errors": {
     "generic": "An sami matsala. Da fatan a sake gwadawa.",
@@ -693,6 +730,8 @@
       "type_confirm": "Rubuta {{word}} don tabbatarwa",
       "confirm_button": "Goge asusuna har abada",
       "done": "An goge asusunka."
+    }
+  },
   "request": {
     "invalid_amount": "Da fatan za a shigar da adadi mai inganci",
     "success": "An ƙirƙiri buƙatar biya!",
@@ -749,4 +788,3 @@
     }
   }
 }
-    "submitFailed": "Biyan kuɗi na gungu ya

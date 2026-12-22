@@ -203,7 +203,9 @@
     "toast_error": "Malipo yameshindwa. Tafadhali jaribu tena.",
     "toast_invalid_amount": "Weka kiasi halali chenye hadi nafasi 7 za desimali",
     "toast_invalid_address": "Weka anwani halali ya Stellar",
-    "toast_insufficient_balance": "Salio halitoshi kwa muamala huu"
+    "toast_insufficient_balance": "Salio halitoshi kwa muamala huu",
+    "confirm_total": "Jumla:",
+    "invalid_amount": "Weka kiasi halali chenye hadi nafasi 7 za desimali"
   },
   "auth": {
     "setup_pin_title": "Weka PIN ya Muamala",
@@ -580,7 +582,47 @@
     "disclaimer": "Taarifa zako hutumika tu kwa uthibitishaji wa utambulisho kama inavyohitajika na kanuni za fedha. Hati ghafi za kitambulisho hazihifadhiwi kamwe kwenye hifadhidata yetu.",
     "submit": "Wasilisha kwa Uthibitishaji",
     "submitted": "KYC imewasilishwa kwa mafanikio. Tutakagua ombi lako hivi karibuni.",
-    "submitFailed": "Uwasilishaji umeshindwa. Tafadhali jaribu tena."
+    "submitFailed": "Uwasilishaji umeshindwa. Tafadhali jaribu tena.",
+    "validationSummary": "Tafadhali rekebisha sehemu zilizoangaziwa kisha ujaribu tena."
+  },
+  "disputes": {
+    "new": {
+      "title": "Fungua Mgogoro",
+      "subtitle": "Taja tatizo la malipo haya ili timu yetu iweze kuchunguza.",
+      "loading": "Inapakia maelezo ya escrow...",
+      "escrowSummary": "Muhtasari wa Escrow",
+      "amount": "Kiasi",
+      "agent": "Wakala",
+      "confirmedAt": "Imethibitishwa",
+      "deadline": "Mwisho wa kipindi cha changamoto",
+      "missingEscrow": "Hakuna escrow iliyotajwa. Fungua mgogoro kutoka ukurasa wa escrow.",
+      "unknownEscrow": "Hatukuweza kupata escrow hii.",
+      "loadFailed": "Imeshindwa kupakia escrow.",
+      "deadlinePassed": "Kipindi cha changamoto kimeisha. Huwezi kufungua mgogoro tena.",
+      "reasonLabel": "Sababu",
+      "reasonNotReceived": "Sikupokea malipo",
+      "reasonPartial": "Nilipokea kiasi kidogo",
+      "reasonWrongRecipient": "Nilitumwa kwa mtu asiye sahihi",
+      "reasonOther": "Nyingine",
+      "descriptionLabel": "Maelezo",
+      "descriptionPlaceholder": "Eleza kilichotokea...",
+      "descriptionRequired": "Tafadhali eleza tatizo lako",
+      "descriptionTooShort": "Maelezo ni mafupi mno",
+      "descriptionTooLong": "Maelezo ni marefu mno",
+      "evidenceLabel": "Ushahidi (si lazima)",
+      "evidenceHint": "Pakia hadi faili 5 za PNG, JPEG au PDF, MB 5 kila moja",
+      "filingFee": "Ada ya kufungua",
+      "balance": "Salio lako",
+      "insufficientBalance": "Salio lako halitoshi kulipia ada ya kufungua.",
+      "confirmTitle": "Thibitisha mgogoro",
+      "confirmBody": "Ada ya kufungua itakatwa mara moja. Ushahidi zaidi unaweza kuongezwa baadaye.",
+      "pinLabel": "PIN",
+      "pinRequired": "Weka PIN yako kuthibitisha",
+      "submit": "Fungua Mgogoro",
+      "submitting": "Inafungua...",
+      "success": "Mgogoro umefunguliwa.",
+      "submitFailed": "Imeshindwa kufungua mgogoro. Tafadhali jaribu tena."
+    }
   },
   "errors": {
     "generic": "Hitilafu imetokea. Tafadhali jaribu tena.",
@@ -694,6 +736,8 @@
       "type_confirm": "Andika {{word}} kuthibitisha",
       "confirm_button": "Futa akaunti yangu kabisa",
       "done": "Akaunti yako imefutwa."
+    }
+  },
   "request": {
     "invalid_amount": "Tafadhali weka kiasi sahihi",
     "success": "Ombi la malipo limeundwa!",
@@ -750,4 +794,3 @@
     }
   }
 }
-    "csvErrors_one": "Hitilafu {{count}}
