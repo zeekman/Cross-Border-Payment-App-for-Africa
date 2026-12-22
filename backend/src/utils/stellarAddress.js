@@ -14,4 +14,8 @@ function baseAccountAddress(address) {
   return StellarSdk.StrKey.encodeEd25519PublicKey(publicKeyBytes);
 }
 
-module.exports = { baseAccountAddress };
+function isValidContractId(contractId) {
+  return typeof contractId === 'string' && StellarSdk.StrKey.isValidContract(contractId);
+}
+
+module.exports = { baseAccountAddress, isValidContractId };

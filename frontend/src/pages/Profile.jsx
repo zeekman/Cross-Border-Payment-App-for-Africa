@@ -16,6 +16,7 @@ import {
   Calendar,
   Webhook,
   Camera,
+  Scale,
 } from 'lucide-react';
 import { useAuth, tokenStore } from '../context/AuthContext';
 import { truncateAddress } from '../utils/currency';
@@ -354,6 +355,21 @@ export default function Profile() {
           <div>
             <p className="font-semibold text-white text-sm">Webhooks</p>
             <p className="text-xs text-gray-400">Manage transaction event endpoints</p>
+          </div>
+        </div>
+        <span className="text-gray-500 text-lg">›</span>
+      </Link>
+
+      {/* Disputes (#1694) */}
+      <Link
+        to="/disputes"
+        className="bg-gray-900 rounded-2xl p-5 flex items-center justify-between hover:bg-gray-800 transition-colors"
+      >
+        <div className="flex items-center gap-3">
+          <Scale size={20} className="text-primary-500" />
+          <div>
+            <p className="font-semibold text-white text-sm">Disputes</p>
+            <p className="text-xs text-gray-400">Track disputes, evidence, and appeals</p>
           </div>
         </div>
         <span className="text-gray-500 text-lg">›</span>

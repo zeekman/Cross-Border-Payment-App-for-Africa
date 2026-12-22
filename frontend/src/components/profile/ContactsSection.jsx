@@ -109,7 +109,7 @@ export default function ContactsSection() {
           onClose={() => setShowImportContacts(false)}
           onImported={() =>
             api
-              .get('/wallet/contacts')
+              .get('/contacts')
               .then((res) => setContacts(res.data.contacts || []))
               .catch(() => {})
           }

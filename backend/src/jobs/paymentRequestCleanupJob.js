@@ -1,6 +1,7 @@
 const db = require('../db');
 const cache = require('../utils/cache');
 const logger = require('../utils/logger');
+const { notify } = require('../services/notify');
 const { sendPaymentRequestExpiredEmail } = require('../services/email');
 
 const LOCK_KEY = 'lock:payment_request_cleanup';
@@ -51,7 +52,9 @@ async function run() {
       try {
         const userResult = await db.query('SELECT email FROM users WHERE id = $1', [row.requester_id]);
         if (userResult.rows[0]?.email) {
-          await sendPaymentRequestExpiredEmail(userResult.rows[0].email, row.amount, row.asset);
+          await notify(row.requester_id, 'request_received', {
+            email: () => sendPaymentRequestExpiredEmail(userResult.rows[0].email, row.amount, row.asset),
+          });
         }
       } catch (err) {
         logger.warn('Failed to send expiry notification', { requestId: row.id, error: err.message });

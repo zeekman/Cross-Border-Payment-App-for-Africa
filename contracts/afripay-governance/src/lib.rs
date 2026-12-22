@@ -17,6 +17,33 @@
 use soroban_sdk::{
     contracterror, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Symbol,
 };
+//!
+//! ## Reserved error codes (900–999)
+//!
+//! Governance failures panic with [`GovernanceError`], whose codes live in the
+//! reserved range 900–999. Contract-specific `Error` enums must not use codes
+//! in this range, so `Error(Contract, #903)` always means "contract paused"
+//! regardless of which contract raised it.
+
+use soroban_sdk::{
+    contracterror, contractimpl, contracttype, panic_with_error, symbol_short, Address, BytesN,
+    Env, Symbol,
+};
+
+/// Errors raised by the shared governance logic. Codes 900–999 are reserved
+/// for this enum across every AfriPay contract.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum GovernanceError {
+    UpgradeAlreadyPending = 900,
+    TimelockNotElapsed = 901,
+    NoPendingUpgrade = 902,
+    ContractPaused = 903,
+    AlreadyPaused = 904,
+    NotPaused = 905,
+    InvalidMigrationVersion = 906,
+}
 
 /// Number of seconds an upgrade must wait before it can be executed.
 pub const UPGRADE_TIMELOCK_SECS: u64 = 48 * 60 * 60;
@@ -59,7 +86,7 @@ pub trait AdminStore {
 
 /// Propose a new wasm hash for installation.
 ///
-/// Panics with `"Upgrade already pending; cancel it first"` if an upgrade is
+/// Panics with [`GovernanceError::UpgradeAlreadyPending`] if an upgrade is
 /// already pending. A pending upgrade must be explicitly cancelled via
 /// [`cancel_upgrade`] before a new one can be proposed, so that watchers who
 /// reviewed the previous hash are never silently bypassed.
@@ -70,7 +97,7 @@ pub fn propose_upgrade<T: AdminStore>(
     T::admin(env).require_auth();
 
     if env.storage().persistent().has(&GovKey::PendingUpgrade) {
-        panic!("Upgrade already pending; cancel it first");
+        panic_with_error!(env, GovernanceError::UpgradeAlreadyPending);
     }
 
     let eta = env.ledger().timestamp() + UPGRADE_TIMELOCK_SECS;
@@ -114,10 +141,10 @@ pub fn execute_upgrade<T: AdminStore>(env: &Env) -> Result<(), soroban_sdk::Erro
         .storage()
         .persistent()
         .get(&GovKey::PendingUpgrade)
-        .expect("No pending upgrade");
+        .unwrap_or_else(|| panic_with_error!(env, GovernanceError::NoPendingUpgrade));
 
     if env.ledger().timestamp() < pending.eta {
-        panic!("Upgrade timelock not elapsed");
+        panic_with_error!(env, GovernanceError::TimelockNotElapsed);
     }
 
     env.storage().persistent().remove(&GovKey::PendingUpgrade);
@@ -194,10 +221,10 @@ pub fn paused(env: &Env) -> bool {
         .unwrap_or(false)
 }
 
-/// Panic if the contract is paused.
+/// Panic with [`GovernanceError::ContractPaused`] if the contract is paused.
 pub fn require_not_paused(env: &Env) {
     if paused(env) {
-        panic!("Contract is paused");
+        panic_with_error!(env, GovernanceError::ContractPaused);
     }
 }
 

@@ -251,15 +251,6 @@ export default function Dashboard() {
       <AdminContractViewer />
 
       <ScheduledPayments navigate={navigate} scheduledPayments={scheduledPayments} scheduledLoading={scheduledLoading} />
-            {wallets.length >= MAX_WALLETS && (
-              <div className="border-t border-gray-700 px-4 py-3 text-xs text-gray-500 text-center">
-                Maximum {MAX_WALLETS} wallets reached
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      )}
 
       {/* Balance Card */}
       {loading ? (

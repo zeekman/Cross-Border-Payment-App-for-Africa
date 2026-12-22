@@ -35,6 +35,22 @@ the shared crate instead of in nine copies.
 | `migrate(admin)` | admin | Runs every intermediate migration step exactly once and bumps the stored version to the new WASM's `CONTRACT_VERSION`; emits `Migrated { from_version, to_version }`. **Rejects** a stored version that is already `>= CONTRACT_VERSION` (re-run or downgrade) with a typed error (`VersionNotAdvancing` in the shared crate, `Error::…` in per-contract copies — see [Per-contract status](#per-contract-status)). |
 | `get_contract_version() -> u32` | — | Stored contract version (`0` before the first `migrate`). |
 
+### Admin rotation
+
+Every contract, including `agent-escrow`, rotates its admin only through the
+delayed two-step flow, so a compromised or mistaken rotation can be seen and
+cancelled before it takes effect:
+
+1. `propose_admin(admin, new_admin)` — current admin proposes; returns the
+   earliest acceptance time (`now + ADMIN_ROTATION_DELAY`, 24 hours).
+2. `cancel_admin_proposal(admin)` — current admin may cancel during the delay.
+3. `accept_admin(new_admin)` — the proposed admin accepts after the delay;
+   it fails before then.
+
+`agent-escrow::update_admin` (instant rotation) is compiled only with
+`cfg(test)` or the `testutils` feature and is not in the production WASM.
+Backend code and scripts must not call it.
+
 ### `execute_upgrade` must be followed by `migrate`
 
 `execute_upgrade` only schedules the WASM swap: `update_current_contract_wasm`

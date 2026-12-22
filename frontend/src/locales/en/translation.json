@@ -241,7 +241,7 @@
     "request_not_found": "Payment request not found.",
     "request_load_failed": "Could not load this payment request.",
     "request_expires": "Payment request expires",
-    "confirm_total": "Total:"
+    "confirm_total": "Total:",
     "invalid_amount": "Enter a valid amount with up to 7 decimal places",
     "invalid_address": "Enter a valid Stellar address",
     "send_failed": "Failed to send payment"
@@ -288,7 +288,7 @@
     "error": "Failed to create request",
     "invalid_amount": "Please enter a valid amount",
     "success": "Payment request created!",
-    "create_another": "Create Another"
+    "create_another": "Create Another",
     "invalid_amount": "Enter a valid amount with up to 7 decimal places",
     "invalid_address": "Enter a valid Stellar address",
     "copy_success": "Request link copied!",
@@ -330,14 +330,37 @@
   },
   "history": {
     "export_success": "Transaction history exported",
-    "export_failed": "Failed to export transaction history"
+    "export_failed": "Failed to export transaction history",
+    "load_error": "Failed to load transactions",
+    "filter_all": "All",
+    "filter_sent": "Sent",
+    "filter_received": "Received",
+    "title": "Transaction History",
+    "export_csv": "Export CSV",
+    "search_placeholder": "Search transactions",
+    "date_from": "From",
+    "date_to": "To",
+    "asset_label": "Asset",
+    "asset_all": "All assets",
+    "to": "To",
+    "from": "From"
   },
   "profile": {
     "updated": "Profile updated successfully",
     "update_failed": "Failed to update profile",
     "avatar_updated": "Profile photo updated",
     "avatar_failed": "Failed to update profile photo",
-    "password_changed": "Password changed successfully"
+    "password_changed": "Password changed successfully",
+    "contact_added": "Contact added!",
+    "contact_error": "Failed to add contact",
+    "frequent_contacts": "Frequent Contacts",
+    "contact_name_placeholder": "Contact name",
+    "contact_address_placeholder": "Wallet address",
+    "no_contacts": "No contacts saved yet",
+    "address_copied": "Address copied!",
+    "title": "Profile",
+    "member": "AfriPay Member",
+    "language": "Language"
   },
   "admin": {
     "user_updated": "User updated successfully",
@@ -681,7 +704,47 @@
     "disclaimer": "Your information is used solely for identity verification as required by financial regulations. Raw ID documents are never stored in our database.",
     "submit": "Submit for Verification",
     "submitted": "KYC submitted successfully. We will review your application shortly.",
-    "submitFailed": "Submission failed. Please try again."
+    "submitFailed": "Submission failed. Please try again.",
+    "correctHighlightedFields": "Please correct the highlighted fields."
+  },
+  "dispute": {
+    "title": "Open a dispute",
+    "subtitle": "Tell us what went wrong with this escrow payment.",
+    "escrowSummary": "Escrow summary",
+    "amount": "Amount",
+    "agent": "Agent",
+    "confirmedAt": "Confirmed at",
+    "deadline": "Challenge-period deadline",
+    "reasonLabel": "Reason",
+    "reasonNotReceived": "I did not receive the funds",
+    "reasonPartial": "I received only part of the amount",
+    "reasonWrongRecipient": "Funds went to the wrong recipient",
+    "reasonOther": "Other",
+    "descriptionLabel": "Describe the issue",
+    "descriptionPlaceholder": "Explain what happened in as much detail as you can.",
+    "descriptionTooShort": "Please describe the issue in at least {{min}} characters.",
+    "descriptionTooLong": "Description must be {{max}} characters or fewer.",
+    "evidenceLabel": "Evidence",
+    "evidenceHint": "Attach up to {{max}} PNG, JPEG or PDF files, {{size}} MB each.",
+    "evidenceTooMany": "You can attach at most {{max}} files.",
+    "evidenceInvalidType": "Only PNG, JPEG and PDF files are allowed.",
+    "evidenceTooLarge": "Each file must be {{size}} MB or smaller.",
+    "filingFee": "Filing fee",
+    "filingFeeNote": "A filing fee of {{fee}} is charged when you open a dispute.",
+    "balance": "Your balance",
+    "insufficientBalance": "You don't have enough balance to cover the filing fee.",
+    "deadlinePassed": "The challenge period ended on {{date}}. You can no longer open a dispute for this escrow.",
+    "confirmTitle": "Confirm dispute",
+    "confirmBody": "Opening a dispute will charge a filing fee of {{fee}}. Continue?",
+    "confirmPin": "Enter your PIN to confirm",
+    "submit": "Open dispute",
+    "submitting": "Opening dispute…",
+    "submitted": "Dispute opened successfully.",
+    "submitFailed": "Failed to open the dispute. Please try again.",
+    "missingEscrow": "No escrow was specified. Open a dispute from the escrow page.",
+    "escrowNotFound": "We couldn't find that escrow.",
+    "loadFailed": "Failed to load the escrow details.",
+    "back": "Back"
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
@@ -795,6 +858,8 @@
       "type_confirm": "Type {{word}} to confirm",
       "confirm_button": "Permanently delete my account",
       "done": "Your account has been deleted."
+    }
+  },
   "confirm": {
     "leave_unsaved": "You have unsaved changes. Leave this page?",
     "leave_title": "Discard changes?",
@@ -833,33 +898,6 @@
     "error_title": "Verification failed",
     "resent": "If that account needs verifying, a new email is on its way.",
     "resend": "Resend verification email"
-  },
-  "profile": {
-    "contact_added": "Contact added!",
-    "contact_error": "Failed to add contact",
-    "frequent_contacts": "Frequent Contacts",
-    "contact_name_placeholder": "Contact name",
-    "contact_address_placeholder": "Wallet address",
-    "no_contacts": "No contacts saved yet",
-    "address_copied": "Address copied!",
-    "title": "Profile",
-    "member": "AfriPay Member",
-    "language": "Language"
-  },
-  "history": {
-    "load_error": "Failed to load transactions",
-    "filter_all": "All",
-    "filter_sent": "Sent",
-    "filter_received": "Received",
-    "title": "Transaction History",
-    "export_csv": "Export CSV",
-    "search_placeholder": "Search transactions",
-    "date_from": "From",
-    "date_to": "To",
-    "asset_label": "Asset",
-    "asset_all": "All assets",
-    "to": "To",
-    "from": "From"
   },
   "support": {
     "title": "Support Tickets",

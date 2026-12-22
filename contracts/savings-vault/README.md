@@ -12,55 +12,93 @@ The savings vault features an admin-controlled emergency mode surface governed b
 
 ### State Transition Diagram
 
+The two emergency tracks are **independent**. There is no single linear
+`Normal → Announced → Active → Normal` chain in the code:
+
+- **Track A: withdrawal announcement** (`EmergencyWithdrawalAnnounced`, holds `t0` or `0`)
+- **Track B: fund return** (`EmergencyActivated` bool + `EmergencyActivatedAt`, holds `t1` or `false`)
+
 ```
-                 +-------------------+
-                 |      Normal       |
-                 +-------------------+
-                   /               \
- announce_emergency/                 \activate_emergency
-                  v                   v
-     +--------------------+   +--------------------+
-     | EmergencyAnnounced |   |  EmergencyActive   |
-     +--------------------+   +--------------------+
-        |              |         |              |
- cancel_|   emergency_ | deactiv_|   emergency_ |
- emerg. |    withdraw  | ate_em. |  return_funds|
- (t<48h)|     (t>=48h) | (t<48h) |     (t>=48h) |
-        v              v         v              v
-     +------+       +------+  +------+       +------+
-     |Normal|       |Closed|  |Normal|       |Closed|
-     +------+       |Vault |  +------+       |Vault |
-                    +------+                 +------+
+Track A (announcement)                         Track B (activation)
+
+  Normal (A = 0)                                 Normal (B = false)
+    |  announce_emergency(admin)                   |  activate_emergency(admin)
+    |   no prerequisite; rejected if A != 0        |   no prerequisite; rejected if B = true
+    v                                              v
+  Announced (A = t0)                             Active (B = true, B_at = t1)
+    |  cancel_emergency(admin)                     |  deactivate_emergency(admin)
+    |   only while now <  t0 + 48h  -> A = 0       |   any time, no delay -> B = false
+    |  emergency_withdraw(admin, user)             |  emergency_return_funds(admin, user)
+    |   only while now >= t0 + 48h                |   only while now >= t1 + 48h
+    v                                              v
+  payout to user; A unchanged                    payout to user; B unchanged
+  (user's vaults closed)                         (user's vaults closed)
 ```
 
 ### States & Invariants
 
-1. **Normal (Idle)**:
-   - `EmergencyWithdrawalAnnounced == 0`
-   - `EmergencyActivated == false`
-   - Normal deposits and withdrawals operate under standard lock and penalty rules.
+1. **Normal**: `EmergencyWithdrawalAnnounced == 0` and `EmergencyActivated == false`.
+   Deposits and withdrawals follow standard lock and penalty rules.
 
-2. **EmergencyAnnounced**:
-   - `EmergencyWithdrawalAnnounced > 0`
-   - Initiated via `announce_emergency(admin)`.
-   - Cannot be announced again while already announced (double-announce rejected).
-   - Can be cancelled within 48 hours via `cancel_emergency(admin)` -> returns to `Normal`.
-   - Cannot be cancelled after 48 hours.
-   - After 48 hours, `emergency_withdraw(admin, user)` can be executed -> transfers the user's full balance across all their vaults, closes those vaults, and updates `TotalLocked`.
+2. **Announced** (track A): `EmergencyWithdrawalAnnounced == t0 > 0`.
+   - Set by `announce_emergency(admin)`; a second announce panics with `EmergencyAlreadyAnnounced`.
+   - `cancel_emergency(admin)` clears it, only before `t0 + 48h`
+     (otherwise `EmergencyDelayElapsed`). Cancel does not touch track B.
+   - `emergency_withdraw(admin, user)` is allowed from `t0 + 48h` (otherwise
+     `EmergencyDelayActive`). It leaves track A set, so further users can be paid while it stands.
 
-3. **EmergencyActive**:
-   - `EmergencyActivated == true`, `EmergencyActivatedAt > 0`
-   - Initiated via `activate_emergency(admin)`.
-   - Cannot be activated again while already active (double-activate rejected).
-   - Can be deactivated via `deactivate_emergency(admin)` -> returns to `Normal`.
-   - After 48 hours, `emergency_return_funds(admin, user)` can be executed -> transfers the user's full balance across all their vaults, closes those vaults, and updates `TotalLocked`.
+3. **Active** (track B): `EmergencyActivated == true`, `EmergencyActivatedAt == t1`.
+   - Set by `activate_emergency(admin)`. It does **not** require a prior announcement.
+     A second activate panics with `EmergencyAlreadyActive`.
+   - `deactivate_emergency(admin)` clears it with no delay (`NoEmergencyActive` if not active).
+     Track B then reads as Normal, and `activate_emergency` may be called again immediately.
+     The new activation restarts the 48h clock. No announcement window is re-imposed.
+   - `emergency_return_funds(admin, user)` is allowed from `t1 + 48h`
+     (otherwise `EmergencyReturnTooEarly`).
+
+### Transition Rules at a Glance
+
+| Call | Requires | Timing | Effect | Event |
+|---|---|---|---|---|
+| `announce_emergency` | A = 0 | none | A = now | `EmergencyAnnounced` |
+| `cancel_emergency` | A set | now < t0 + 48h | A = 0 | `EmergencyCancelled` |
+| `emergency_withdraw` | A set | now >= t0 + 48h | close user's vaults, pay user | `EmergencyWithdrawn` |
+| `activate_emergency` | B = false | none | B = true, B_at = now | `EmergencyActivated` |
+| `deactivate_emergency` | B = true | none | B = false | `EmergencyCancelled` (see note) |
+| `emergency_return_funds` | B = true | now >= t1 + 48h | close user's vaults, pay user | `EmergencyFundsReturned` |
+
+Note: `deactivate_emergency` reuses the `EmergencyCancelled` event name that
+`cancel_emergency` emits. Monitoring must tell them apart by the state it reads, or the
+event should be renamed.
 
 ### Deposits and Payouts During an Emergency
 
-- While an emergency is announced (`EmergencyWithdrawalAnnounced > 0`) or active
-  (`EmergencyActivated == true`), `deposit` panics with
-  `"deposits disabled: emergency in progress"`. Cancelling / deactivating re-enables deposits.
-  Normal `withdraw` is never blocked.
+- While either track is set (`EmergencyWithdrawalAnnounced > 0` or `EmergencyActivated == true`),
+  `deposit` fails with `DepositsDisabled`. Deposits reopen only when
+  both tracks are clear, so cancelling A does not reopen deposits while B is still active.
+  The rejection is `DepositsDisabled` (12). Normal `withdraw` is never blocked.
+
+### Payout Recipient & Double-Payout Guarantees
+
+- Both `emergency_withdraw` and `emergency_return_funds` pay the `user` argument, and that is the
+  vault owner. The admin cannot direct funds to any other address. `close_all_vaults` transfers
+  only to `user`.
+- A vault cannot be paid twice. The first payout deletes all of the user's vault records. A
+  second call panics with `NoBalanceToWithdraw` (`emergency_withdraw`) or `NoBalanceToReturn`
+  (`emergency_return_funds`), and `withdraw` panics with `No vault found for user`.
+
+### Events for Monitoring
+
+| Event | Fields | Emitted by |
+|---|---|---|
+| `EmergencyAnnounced` | `admin`, `timestamp` | `announce_emergency` |
+| `EmergencyCancelled` | `admin`, `timestamp` | `cancel_emergency`, `deactivate_emergency` |
+| `EmergencyActivated` | `admin`, `timestamp` | `activate_emergency` |
+| `EmergencyWithdrawn` | `admin`, `user`, `amount`, `principal`, `interest`, `yield_amount`, `timestamp` | `emergency_withdraw` |
+| `EmergencyFundsReturned` | `admin`, `user`, `amount`, `principal`, `interest`, `yield_amount`, `timestamp` | `emergency_return_funds` |
+
+Only the two payout events carry `user`. The state transitions identify the admin and
+timestamp only.
 
 ### Kill Switches: Governance Pause vs. Emergency Mode
 
@@ -95,11 +133,27 @@ but neither ever blocks money from flowing *out*.
 
 ### Mutual Exclusivity & Safety
 
-- `emergency_withdraw` and `emergency_return_funds` are mutually exclusive per vault. When either function executes, all of the user's vault records are deleted from storage. Any subsequent call to `emergency_withdraw`, `emergency_return_funds`, or `withdraw` for that vault will panic with `No vault found for user` or `No balance to return`.
-- Calling `deactivate_emergency` without `activate_emergency` panics with `"no emergency active"`.
-- Calling `cancel_emergency` without `announce_emergency` panics with `"no emergency announced"`.
-- Calling `emergency_withdraw` before 48 hours elapsed panics with `"emergency withdrawal not yet allowed"`.
-- Calling `emergency_return_funds` before 48 hours elapsed panics with `"emergency return not yet allowed: 48h not elapsed"`.
+- `emergency_withdraw` and `emergency_return_funds` are mutually exclusive per user. Either one deletes all of the user's vault records. A later call to either function, or to `withdraw` for a closed vault, finds nothing to pay out and fails with a typed error (below).
+
+### Invalid Transitions (typed errors)
+
+| Call | Condition | Error |
+|---|---|---|
+| `announce_emergency` | already announced | `EmergencyAlreadyAnnounced` (13) |
+| `cancel_emergency` | not announced | `NoEmergencyAnnounced` (14) |
+| `cancel_emergency` | `now >= t0 + 48h` | `EmergencyDelayElapsed` (16) |
+| `emergency_withdraw` | not announced | `NoEmergencyAnnounced` (14) |
+| `emergency_withdraw` | `now < t0 + 48h` | `EmergencyDelayActive` (15) |
+| `emergency_withdraw` | user has no vaults | `NoBalanceToWithdraw` (20) |
+| `activate_emergency` | already active | `EmergencyAlreadyActive` (17) |
+| `deactivate_emergency` | not active | `NoEmergencyActive` (18) |
+| `emergency_return_funds` | not active | `NoEmergencyActive` (18) |
+| `emergency_return_funds` | `now < t1 + 48h` | `EmergencyReturnTooEarly` (19) |
+| `emergency_return_funds` | user has no vaults | `NoBalanceToReturn` (21) |
+| any emergency call | non-admin caller | `Unauthorized` (3) |
+| `deposit` | either track set | `DepositsDisabled` (12) |
+| `withdraw` on a closed vault | vault removed | `VaultNotFound` (4) |
+
 ## Overview
 The Savings Vault contract allows users to deposit tokens for fixed periods, earn interest over time, and participate in platform yield distributions.
 
@@ -110,6 +164,8 @@ returns its `vault_id` (mirroring the backend's `savings_vaults` rows, each with
 own `lock_period_days`). A later deposit never changes the unlock time of funds the
 user already holds in other vaults.
 
+- `set_interest_rate(admin, rate_bps)` is the only rate setter (`update_interest_rate` was removed).
+  Each change is checkpointed, so interest already earned is accrued at the rate in force when it was earned.
 - `withdraw(user, vault_id, amount)` / `accrue_interest(user, vault_id)` act on one vault;
   the early-withdrawal penalty depends only on that vault's `unlock_time`.
 - `get_vault(user, vault_id)`, `get_unlock_time(user, vault_id)` read one vault;
@@ -157,4 +213,4 @@ A distributor key (private key or hot wallet) is compromised, lost, or needs sch
 - Depositing immediately prior to an accrual period and withdrawing immediately after captures only interest proportional to the elapsed seconds ($\Delta t$), making "flash deposit" gaming unviable.
 
 ### SC-033: Emergency Mode & Recovery
-- The admin can announce emergency mode (`announce_emergency_return`) requiring an on-chain delay period before activation, protecting users while allowing fund returns under exceptional circumstances.
+- The admin can announce a withdrawal (`announce_emergency`) and, separately, activate emergency mode (`activate_emergency`). Each track has a 48-hour delay before its payout function (`emergency_withdraw` / `emergency_return_funds`) can run. See "Emergency Mode State Machine" above for the full rules.
