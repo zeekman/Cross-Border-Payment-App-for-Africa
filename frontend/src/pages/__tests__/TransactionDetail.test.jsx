@@ -2,9 +2,9 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import TransactionDetail from '../TransactionDetail';
-import api from '../../api/client';
+import api from '../../utils/api';
 
-jest.mock('../../api/client');
+jest.mock('../../utils/api', () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() } }));
 jest.mock('../../context/CurrencyContext', () => ({ useCurrency: () => ({ displayCurrency: 'NGN' }) }));
 
 const renderAt = (path) => render(
