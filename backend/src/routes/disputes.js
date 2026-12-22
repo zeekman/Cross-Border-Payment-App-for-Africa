@@ -4,6 +4,7 @@ const StellarSdk = require("@stellar/stellar-sdk");
 const authMiddleware = require("../middleware/auth");
 const { readLimiter } = require("../middleware/rateLimiter");
 const isAdmin = require("../middleware/isAdmin");
+const idempotency = require("../middleware/idempotency");
 const { disputeEvidenceMiddleware } = require("../middleware/disputeEvidenceUpload");
 const {
   open,
@@ -72,6 +73,7 @@ router.post(
     body("escrow_id").optional().isUUID(),
   ],
   validate,
+  idempotency,
   open
 );
 

@@ -76,7 +76,7 @@ pub(crate) fn bump_persistent(env: &Env, key: &GovKey) {
     );
 }
 
-/// Panics with `Contract is paused` while the emergency pause is active.
+/// Panics with `GovernanceError::ContractPaused` (#903) while the emergency pause is active.
 pub(crate) fn require_not_paused(env: &Env) {
     let paused: bool = env
         .storage()
@@ -84,7 +84,7 @@ pub(crate) fn require_not_paused(env: &Env) {
         .get(&GovKey::Paused)
         .unwrap_or(false);
     if paused {
-        panic!("Contract is paused");
+        soroban_sdk::panic_with_error!(env, afripay_governance::GovernanceError::ContractPaused);
     }
 }
 

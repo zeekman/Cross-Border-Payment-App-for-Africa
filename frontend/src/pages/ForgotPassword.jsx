@@ -11,21 +11,38 @@ export default function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [submitted, setSubmitted] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setErrorMsg('');
+    // Measure the request so the UI can pad to a fixed minimum duration,
+    // preventing timing-based account enumeration.
+    const startedAt = Date.now();
+    const MIN_RESPONSE_MS = 600;
     try {
       await api.post('/auth/forgot-password', { email });
-      toast.success(t('passwordReset.forgot_success_toast'));
     } catch (err) {
-      const msg = err.response?.data?.errors?.[0]?.msg || err.response?.data?.error || t('passwordReset.error_generic');
-      setErrorMsg(msg);
-      toast.error(msg);
-    } finally {
-      setLoading(false);
+      // Only surface validation errors (e.g. malformed email); never reveal
+      // whether an account exists. The backend returns the same generic
+      // response for existing and non-existing emails.
+      const status = err.response?.status;
+      if (status === 400 || status === 422) {
+        const msg = err.response?.data?.errors?.[0]?.msg || err.response?.data?.error || t('passwordReset.error_generic');
+        setErrorMsg(msg);
+        toast.error(msg);
+        setLoading(false);
+        return;
+      }
     }
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < MIN_RESPONSE_MS) {
+      await new Promise((resolve) => setTimeout(resolve, MIN_RESPONSE_MS - elapsed));
+    }
+    setSubmitted(true);
+    toast.success(t('passwordReset.forgot_success_toast'));
+    setLoading(false);
   };
 
   return (
@@ -39,35 +56,41 @@ export default function ForgotPassword() {
         <h2 className="text-2xl font-bold text-white mb-1">{t('passwordReset.forgot_title')}</h2>
         <p className="text-gray-400 mb-8">{t('passwordReset.forgot_subtitle')}</p>
 
-        <form onSubmit={handleSubmit} className="space-y-4" aria-busy={loading} noValidate>
-          <div>
-            <label htmlFor="forgot-password-email" className="text-sm text-gray-400 mb-1 block">{t('login.email')}</label>
-            <input
-              id="forgot-password-email"
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              aria-invalid={!!errorMsg}
-              aria-describedby={errorMsg ? 'forgot-password-error' : undefined}
-              className="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
-              placeholder="[email]"
-            />
+        {submitted ? (
+          <div role="status" aria-live="polite" className="bg-gray-800 border border-gray-700 rounded-xl p-5 text-gray-300">
+            <p className="text-sm">{t('passwordReset.forgot_success_toast')}</p>
           </div>
-          {errorMsg && (
-            <p id="forgot-password-error" role="alert" aria-live="assertive" className="text-sm text-red-500">
-              {errorMsg}
-            </p>
-          )}
-          <button
-            type="submit"
-            disabled={loading}
-            aria-busy={loading}
-            className="w-full bg-primary-500 hover:bg-primary-600 disabled:opacity-50 text-white font-semibold py-3.5 rounded-xl transition-colors"
-          >
-            {loading ? t('passwordReset.forgot_submitting') : t('passwordReset.forgot_submit')}
-          </button>
-        </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4" aria-busy={loading} noValidate>
+            <div>
+              <label htmlFor="forgot-password-email" className="text-sm text-gray-400 mb-1 block">{t('login.email')}</label>
+              <input
+                id="forgot-password-email"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                aria-invalid={!!errorMsg}
+                aria-describedby={errorMsg ? 'forgot-password-error' : undefined}
+                className="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
+                placeholder="[email]"
+              />
+            </div>
+            {errorMsg && (
+              <p id="forgot-password-error" role="alert" aria-live="assertive" className="text-sm text-red-500">
+                {errorMsg}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={loading}
+              aria-busy={loading}
+              className="w-full bg-primary-500 hover:bg-primary-600 disabled:opacity-50 text-white font-semibold py-3.5 rounded-xl transition-colors"
+            >
+              {loading ? t('passwordReset.forgot_submitting') : t('passwordReset.forgot_submit')}
+            </button>
+          </form>
+        )}
 
         <p className="text-center text-gray-500 mt-6 text-sm">
           <Link to="/login" className="text-primary-500 hover:underline">{t('passwordReset.back_to_login')}</Link>

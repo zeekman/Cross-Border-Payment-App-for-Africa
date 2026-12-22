@@ -68,7 +68,60 @@ function generateChallenge(clientPublicKey) {
   return transaction.toEnvelope().toXDR('base64');
 }
 
-function verifyChallenge(clientPublicKey, signedXDR) {
+/**
+ * SEP-10 compliant error body (see SEP-10 §"Error responses").
+ */
+function sep10Error(code, message) {
+  const err = new Error(message || code);
+  err.sep10 = true;
+  err.code = code;
+  return err;
+}
+
+/**
+ * Extract the base account (G…) from a SEP-10 subject, which may be a plain
+ * G… key, a muxed M… address, or a G…:memo form.
+ */
+function baseAccountFromSubject(subject) {
+  if (typeof subject !== 'string' || !subject) return null;
+  const withoutMemo = subject.split(':')[0];
+  try {
+    if (withoutMemo.startsWith('M')) {
+      return StellarSDK.MuxedAccount.fromAddress(withoutMemo, '0').accountId();
+    }
+    if (withoutMemo.startsWith('G')) {
+      StellarSDK.Keypair.fromPublicKey(withoutMemo);
+      return withoutMemo;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Verify a SEP-10 challenge transaction.
+ *
+ * Enforces:
+ *  - exact, case-sensitive `${HOME_DOMAIN} auth` manage_data op
+ *  - optional `web_auth_domain` manage_data op matching the configured domain
+ *  - optional `client_domain` manage_data op verified against the client's
+ *    stellar.toml SIGNING_KEY
+ *  - ~15 minute timebounds
+ *  - server signature
+ *  - client signature meeting the account's medium threshold, using the
+ *    account's current signers (master weight 0 accounts must sign with a
+ *    weighted signer)
+ *
+ * Returns true/false for backwards compatibility; throws a SEP-10 error
+ * (err.sep10 === true, err.code) when `opts.throwOnError` is set.
+ */
+async function verifyChallenge(clientPublicKey, signedXDR, opts = {}) {
+  const fail = (code, message) => {
+    if (opts.throwOnError) throw sep10Error(code, message);
+    return false;
+  };
+
   try {
     const transaction = StellarSDK.TransactionBuilder.fromXDR(signedXDR, networkPassphrase());
 
@@ -77,8 +130,41 @@ function verifyChallenge(clientPublicKey, signedXDR) {
     // starts with, or ends with the expected value (sub-domain spoofing,
     // trailing-dot spoofing, case-mismatch spoofing).
     const expectedName = `${HOME_DOMAIN} auth`;
-    const manageDataOp = (transaction.operations || []).find(op => op.type === 'manageData');
-    if (!manageDataOp || manageDataOp.name !== expectedName) return false;
+    const manageDataOps = (transaction.operations || []).filter(op => op.type === 'manageData');
+    const manageDataOp = manageDataOps.find(op => op.name === expectedName);
+    if (!manageDataOp) return fail('invalid_home_domain', 'Challenge home_domain does not match');
+
+    // web_auth_domain, when present, must match the configured web auth domain.
+    const webAuthOp = manageDataOps.find(op => op.name === 'web_auth_domain');
+    if (webAuthOp) {
+      const expectedWebAuth = process.env.SEP10_WEB_AUTH_DOMAIN || HOME_DOMAIN;
+      const value = webAuthOp.value ? webAuthOp.value.toString() : '';
+      if (value !== expectedWebAuth) {
+        return fail('invalid_web_auth_domain', 'Challenge web_auth_domain does not match');
+      }
+    }
+
+    // client_domain, when present, must be verified against the client's
+    // stellar.toml SIGNING_KEY.
+    const clientDomainOp = manageDataOps.find(op => op.name === 'client_domain');
+    if (clientDomainOp) {
+      const clientDomain = clientDomainOp.value ? clientDomainOp.value.toString() : '';
+      const ok = await verifyClientDomain(clientDomain, transaction);
+      if (!ok) return fail('invalid_client_domain', 'Challenge client_domain could not be verified');
+    }
+
+    // Timebounds: must be present and within ~15 minutes.
+    const tb = transaction.timeBounds;
+    if (!tb || !tb.maxTime) return fail('invalid_timebounds', 'Challenge missing timebounds');
+    const now = Math.floor(Date.now() / 1000);
+    const maxTime = Number(tb.maxTime);
+    const minTime = Number(tb.minTime || 0);
+    if (maxTime - minTime > CHALLENGE_TIMEOUT / 1000 + 60) {
+      return fail('invalid_timebounds', 'Challenge timebounds too wide');
+    }
+    if (now > maxTime || (minTime && now < minTime)) {
+      return fail('challenge_expired', 'Challenge has expired');
+    }
 
     // Verify server signed it
     const serverSigned = transaction.signatures.some(sig => {
@@ -86,14 +172,65 @@ function verifyChallenge(clientPublicKey, signedXDR) {
         return StellarSDK.Keypair.fromPublicKey(SERVER_KEYPAIR.publicKey()).verify(transaction.hash(), sig.signature());
       } catch { return false; }
     });
-    if (!serverSigned) return false;
+    if (!serverSigned) return fail('invalid_signature', 'Challenge not signed by server');
 
-    const clientSigned = transaction.signatures.some(sig => {
+    // Verify client signature against the account's medium threshold using
+    // current signers. Master weight 0 accounts must sign with a weighted signer.
+    const baseAccount = baseAccountFromSubject(clientPublicKey);
+    if (!baseAccount) return fail('invalid_account', 'Invalid account subject');
+
+    let signers;
+    let thresholds;
+    try {
+      const { getAccountSigners } = require('./stellar');
+      const info = await getAccountSigners(baseAccount);
+      signers = info.signers || [];
+      thresholds = info.thresholds || {};
+    } catch {
+      return fail('invalid_account', 'Unable to load account signers');
+    }
+
+    const mediumThreshold = Number(thresholds.med_threshold || 0);
+    let weight = 0;
+    for (const sig of transaction.signatures) {
+      for (const signer of signers) {
+        if (signer.weight <= 0) continue;
+        try {
+          const kp = StellarSDK.Keypair.fromPublicKey(signer.key);
+          if (kp.verify(transaction.hash(), sig.signature())) {
+            weight += signer.weight;
+          }
+        } catch { /* non-ed25519 signer types are skipped */ }
+      }
+    }
+    if (weight < mediumThreshold || weight === 0) {
+      return fail('invalid_signature', 'Challenge signature does not meet threshold');
+    }
+    return true;
+  } catch (err) {
+    if (err && err.sep10) throw err;
+    return fail('invalid_challenge', 'Malformed challenge transaction');
+  }
+}
+
+/**
+ * Fetch the client's stellar.toml and verify the challenge was signed by the
+ * SIGNING_KEY advertised there.
+ */
+async function verifyClientDomain(clientDomain, transaction) {
+  if (!clientDomain || !/^[a-zA-Z0-9.-]+$/.test(clientDomain)) return false;
+  try {
+    const res = await fetch(`https://${clientDomain}/.well-known/stellar.toml`);
+    if (!res.ok) return false;
+    const toml = await res.text();
+    const match = toml.match(/^\s*SIGNING_KEY\s*=\s*"([^"]+)"/m);
+    if (!match) return false;
+    const signingKey = match[1];
+    return transaction.signatures.some(sig => {
       try {
-        return StellarSDK.Keypair.fromPublicKey(clientPublicKey).verify(transaction.hash(), sig.signature());
+        return StellarSDK.Keypair.fromPublicKey(signingKey).verify(transaction.hash(), sig.signature());
       } catch { return false; }
     });
-    return clientSigned;
   } catch {
     return false;
   }
@@ -189,6 +326,8 @@ function _withLock(key, fn) {
 module.exports = {
   generateChallenge,
   verifyChallenge,
+  baseAccountFromSubject,
+  sep10Error,
   HOME_DOMAIN,
   storeSession,
   getSession,

@@ -123,6 +123,56 @@ describe('Swap page', () => {
       ).toBeDefined();
     });
 
+    it('reuses the same idempotency key when retrying after a network error', async () => {
+      api.get.mockResolvedValue({
+        data: {
+          balances: [
+            { asset: 'XLM', balance: '100' },
+            { asset: 'USDC', balance: '50' },
+          ],
+        },
+      });
+      api.post
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockResolvedValueOnce({ data: { success: true } });
+      renderSwap();
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /swap/i })).toBeInTheDocument();
+      });
+
+      fireEvent.change(screen.getByLabelText(/amount/i), {
+        target: { value: '10' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /swap/i }));
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledTimes(1);
+      });
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/error|failed|something went wrong/i)
+        ).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /swap/i }));
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledTimes(2);
+      });
+
+      const getKey = (config) =>
+        config.headers['Idempotency-Key'] ||
+        config.headers['idempotency-key'] ||
+        config.headers['X-Idempotency-Key'];
+
+      const firstKey = getKey(api.post.mock.calls[0][2]);
+      const secondKey = getKey(api.post.mock.calls[1][2]);
+      expect(firstKey).toBeDefined();
+      expect(secondKey).toBe(firstKey);
+    });
+
     it('does not send more than one request on a single submit', async () => {
       api.get.mockResolvedValue({
         data: {
