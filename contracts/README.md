@@ -128,6 +128,24 @@ Notes:
 - **Recommendation:** the admin should be a multisig account, or the `multisig-approval` contract
   itself, so that a single lost or compromised key cannot take over or lock out governance.
 
+## Reserved error codes
+
+Error codes **900–999** are reserved for `GovernanceError` in the shared `afripay-governance` crate,
+so a governance failure has the same code in every contract. Contract-specific `Error` enums must not
+use codes in this range.
+
+| Code | Variant |
+|---|---|
+| 900 | `UpgradeAlreadyPending` |
+| 901 | `TimelockNotElapsed` |
+| 902 | `NoPendingUpgrade` |
+| 903 | `ContractPaused` |
+| 904 | `AlreadyPaused` |
+| 905 | `NotPaused` |
+| 906 | `InvalidMigrationVersion` |
+
+The backend maps these codes under `common.codes` in `backend/src/config/contractErrors.json`.
+
 ## Events
 
 All contracts publish events with stable topics so the backend indexer

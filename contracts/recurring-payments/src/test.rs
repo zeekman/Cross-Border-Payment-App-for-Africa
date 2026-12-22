@@ -817,15 +817,15 @@ fn test_pagination_extreme_bounds_get_active_schedules() {
     client.create_recurring_payment(&sender, &recipient, &token_id, &100_0000000, &86400, &0, &3600, &3);
 
     // Test extreme start values (no overflow panic, returns empty vec)
-    let res1 = client.get_active_schedules(&u64::MAX, &50);
+    let res1 = client.get_active_schedules(&u32::MAX, &50);
     assert_eq!(res1.len(), 0);
 
     // Test extreme limit values (clamped to 50 max, does not panic)
-    let res2 = client.get_active_schedules(&0, &u64::MAX);
+    let res2 = client.get_active_schedules(&0, &u32::MAX);
     assert_eq!(res2.len(), 1);
 
     // Test start + limit overflow scenario
-    let res3 = client.get_active_schedules(&(u64::MAX - 10), &u64::MAX);
+    let res3 = client.get_active_schedules(&(u32::MAX - 10), &u32::MAX);
     assert_eq!(res3.len(), 0);
 }
 
@@ -1087,7 +1087,7 @@ fn test_contract_pause_blocks_execute_payment() {
 }
 
 #[test]
-#[should_panic(expected = "Contract is paused")]
+#[should_panic(expected = "Error(Contract, #903)")]
 fn test_execute_payment_panics_while_contract_paused() {
     let (env, contract_id, token_id, sender, recipient, executor, admin) = setup();
     let client = RecurringPaymentsContractClient::new(&env, &contract_id);

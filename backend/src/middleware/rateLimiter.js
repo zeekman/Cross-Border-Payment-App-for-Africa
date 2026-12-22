@@ -70,12 +70,14 @@ function getRateLimiterStatus() {
   return {
     auth: degradedState.has('auth') ? 'memory-fallback' : 'redis',
     payment: degradedState.has('payment') ? 'memory-fallback' : 'redis',
+    'batch-preview': degradedState.has('batch-preview') ? 'memory-fallback' : 'redis',
     read: degradedState.has('read') ? 'memory-fallback' : 'redis',
     admin: degradedState.has('admin') ? 'memory-fallback' : 'redis',
     'email-send-ip': degradedState.has('email-send-ip') ? 'memory-fallback' : 'redis',
     'email-send-addr': degradedState.has('email-send-addr') ? 'memory-fallback' : 'redis',
     'token-verify': degradedState.has('token-verify') ? 'memory-fallback' : 'redis',
     'second-factor': degradedState.has('second-factor') ? 'memory-fallback' : 'redis',
+    'second-factor-ip': degradedState.has('second-factor-ip') ? 'memory-fallback' : 'redis',
     'phone-otp-verify': degradedState.has('phone-otp-verify') ? 'memory-fallback' : 'redis',
     'sms-send': degradedState.has('sms-send') ? 'memory-fallback' : 'redis',
     'auth-action': degradedState.has('auth-action') ? 'memory-fallback' : 'redis',
@@ -228,6 +230,23 @@ const paymentLimiter = rateLimit({
   },
 });
 
+// Batch payment dry-run preview: 20 req/min per authenticated user. Preview is
+// read-only but does per-row network lookups, so it gets its own bucket and
+// never shares the state-changing paymentLimiter budget.
+const batchPreviewLimiter = tagLimiter(rateLimit({
+  windowMs: WINDOW_1MIN,
+  max: 20,
+  keyGenerator: makeKeyByUser,
+  store: new RedisStore(WINDOW_1MIN, 'batch-preview'),
+  standardHeaders: false,
+  legacyHeaders: false,
+  handler(req, res, next, options) {
+    onLimitReached(req, res, options);
+    makeHeaders(req, res, { limit: options.max, remaining: 0, resetTime: new Date(Date.now() + options.windowMs) });
+    res.status(429).json({ error: 'Too many batch preview requests. Please slow down.' });
+  },
+}));
+
 // Balance/read endpoints: 60 req/min per authenticated user
 const readLimiter = rateLimit({
   windowMs: WINDOW_1MIN,
@@ -300,6 +319,7 @@ const dsarLimiter = rateLimit({
 // authMiddleware so req.user is populated; unauthenticated callers fall back
 // to the trusted IP.
 const WINDOW_5MIN = 5 * 60 * 1000;
+const WINDOW_1HOUR = 60 * 60 * 1000;
 
 function buildLimiter({ windowMs, max, prefix, keyGenerator, error, limitedResponse }) {
   return tagLimiter(rateLimit({
@@ -333,6 +353,16 @@ function createEmailSendLimiter({ limitedResponse } = {}) {
 }
 const emailSendLimiter = createEmailSendLimiter();
 
+// Webhook redelivery (single and bulk): 5/min per user. Each bulk call can enqueue up to
+// 500 deliveries, so this stops a loop from flooding a merchant's endpoint.
+const redeliveryLimiter = buildLimiter({
+  windowMs: WINDOW_1MIN,
+  max: 5,
+  prefix: 'webhook-redeliver',
+  keyGenerator: makeKeyByUser,
+  error: 'Too many redelivery requests. Please try again later.',
+});
+
 // Token-guessing surfaces (reset-password, verify-email): 10/min per IP.
 const tokenVerifyLimiter = buildLimiter({
   windowMs: WINDOW_1MIN,
@@ -342,14 +372,27 @@ const tokenVerifyLimiter = buildLimiter({
   error: 'Too many verification attempts. Please try again later.',
 });
 
-// Second-factor checks (PIN, TOTP, phone OTP, WebAuthn): 10/5min per user.
-const secondFactorLimiter = buildLimiter({
-  windowMs: WINDOW_5MIN,
-  max: 10,
-  prefix: 'second-factor',
-  keyGenerator: makeKeyByUser,
-  error: 'Too many verification attempts. Please try again later.',
-});
+// Second-factor checks (PIN, TOTP, phone OTP, WebAuthn): 10/15min per user AND
+// 10/15min per IP. The per-user cap stops brute-forcing one account; the per-IP
+// cap stops one client spraying many accounts. Both must pass, so rotating IPs
+// cannot reset the per-user counter. Mount as a route middleware array; the
+// per-user limiter needs authMiddleware to have populated req.user first.
+const secondFactorLimiter = [
+  buildLimiter({
+    windowMs: WINDOW_15MIN,
+    max: 10,
+    prefix: 'second-factor',
+    keyGenerator: makeKeyByUser,
+    error: 'Too many verification attempts. Please try again later.',
+  }),
+  buildLimiter({
+    windowMs: WINDOW_15MIN,
+    max: 10,
+    prefix: 'second-factor-ip',
+    keyGenerator: makeKeyByIp,
+    error: 'Too many verification attempts. Please try again later.',
+  }),
+];
 
 // Phone OTP verification: additionally 10/hour per user (BE-193).
 const phoneOtpVerifyLimiter = buildLimiter({
@@ -506,12 +549,14 @@ async function resetExportFailures(userId) {
 module.exports = {
   authLimiter,
   paymentLimiter,
+  batchPreviewLimiter,
   readLimiter,
   exportKeyLimiter,
   phoneOtpLimiter,
   dsarLimiter,
   emailSendLimiter,
   createEmailSendLimiter,
+  redeliveryLimiter,
   tokenVerifyLimiter,
   secondFactorLimiter,
   phoneOtpVerifyLimiter,

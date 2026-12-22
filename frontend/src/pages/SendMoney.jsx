@@ -47,9 +47,6 @@ const DEFAULT_SLIPPAGE = 1;
 // Issue #998: quote freshness window. If the user pauses on the Review/Confirm
 // steps longer than this, the quote (path rate / network fee) is re-fetched
 // automatically so they never confirm a stale rate.
-// res = await api.post('/payments/send', payload);                        // no headers
-res = await api.post('/payments/send-path', {...});                     // no headers
-res = await api.post('/payments/send-strict-receive', {...});          
 const QUOTE_FRESHNESS_MS = 30000;
 
 const getSavedSlippage = () => {
@@ -194,6 +191,19 @@ export default function SendMoney() {
   const [unsignedXDR, setUnsignedXDR] = useState(null);
   const [ledgerNetworkPassphrase, setLedgerNetworkPassphrase] = useState(null);
   const ledgerIdempotencyRef = useRef(null);
+  // Per-submission idempotency key for the send variants; reused across retries
+  // of the same submission and reset only on success or a definitive response.
+  const sendIdempotencyRef = useRef(null);
+  const getSendIdempotencyKey = () => {
+    if (!sendIdempotencyRef.current) {
+      sendIdempotencyRef.current = createIdempotencyKey();
+    }
+    return sendIdempotencyRef.current;
+  };
+  const resetSendIdempotencyKey = () => {
+    sendIdempotencyRef.current?.reset();
+    sendIdempotencyRef.current = null;
+  };
 
   const isCrossAsset = usePathPayment && form.destination_asset && form.destination_asset !== form.asset;
 
@@ -762,6 +772,7 @@ export default function SendMoney() {
     setLoading(true);
     try {
       let res;
+      const idempotencyKey = getSendIdempotencyKey();
       if (isCrossAsset && pathResult) {
         if (sendMode === 'receive') {
           // Strict receive: recipient gets exact destination_amount
@@ -769,7 +780,7 @@ export default function SendMoney() {
             parseFloat(pathResult.sourceAmount) *
             (1 + form.slippage / 100)
           ).toFixed(7);
-          res = await api.post('/payments/send-strict-receive', {
+          res = await postWithIdempotency('/payments/send-strict-receive', {
             recipient_address: form.recipient_address,
             source_asset: form.asset,
             source_max_amount: parseFloat(sourceMax),
@@ -778,9 +789,9 @@ export default function SendMoney() {
             path: pathResult.path,
             memo: form.memo || undefined,
             wallet_id: selectedWallet?.id || undefined,
-          });
+          }, idempotencyKey);
         } else {
-          res = await api.post('/payments/send-path', {
+          res = await postWithIdempotency('/payments/send-path', {
             recipient_address: form.recipient_address,
             source_asset: form.asset,
             source_amount: parseFloat(form.amount),
@@ -789,8 +800,9 @@ export default function SendMoney() {
             path: pathResult.path,
             memo: form.memo || undefined,
             wallet_id: selectedWallet?.id || undefined,
-          });
+          }, idempotencyKey);
         }
+        resetSendIdempotencyKey();
         toast.success(t('send.success'));
         // FE-213: a first successful send makes the install banner eligible.
         markFirstSendForInstall(user?.id);
@@ -826,11 +838,12 @@ export default function SendMoney() {
           payload.memo = m;
           payload.memo_type = form.memo_type;
         }
-        res = await api.post('/payments/send', payload);
+        res = await postWithIdempotency('/payments/send', payload, idempotencyKey);
       }
 
       // Offline queue — the api interceptor returns { queued: true }
       if (res.data?.queued) {
+        resetSendIdempotencyKey();
         toast.success(
           "You're offline. Payment queued — you'll be asked to confirm it with your PIN when you reconnect.",
           { duration: 5000 }
@@ -839,6 +852,8 @@ export default function SendMoney() {
         navigate('/dashboard');
         return;
       }
+
+      resetSendIdempotencyKey();
 
       // Mark payment request as claimed if applicable
       if (requestId) {
@@ -878,6 +893,12 @@ export default function SendMoney() {
           memoRef.current?.focus();
         }, 50);
       } else {
+        // Keep the same idempotency key for retries unless the server gave a
+        // definitive response (4xx) — network errors/5xx reuse the key.
+        const status = err.response?.status;
+        if (status && status >= 400 && status < 500) {
+          resetSendIdempotencyKey();
+        }
         toast.error(apiErrorMessage(err));
         setShowPINVerification(false);
         // Stay on step 4 so the user can retry without starting over
@@ -1843,7 +1864,6 @@ export default function SendMoney() {
                   setSaveContactLoading(true);
                   try {
                     await api.post('/contacts', { name: saveContactName.trim(), wallet_address: showSaveContactPrompt });
-                    await api.post('/wallet/contacts', { name: saveContactName.trim(), wallet_address: showSaveContactPrompt });
                     toast.success('Contact saved!');
                   } catch {
                     toast.error('Could not save contact');

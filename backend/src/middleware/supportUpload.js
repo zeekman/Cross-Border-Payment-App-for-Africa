@@ -8,10 +8,27 @@ const {
   tryClamScan,
   cleanupFiles,
 } = require('../utils/fileValidation');
+const { scanUpload } = require('../utils/scanUpload');
 
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'application/pdf'];
+const BLOCKED_MIME_TYPES = [
+  'image/svg+xml',
+  'text/html',
+  'application/xhtml+xml',
+  'text/xml',
+  'application/xml',
+];
+const BLOCKED_EXTENSIONS = ['.svg', '.svgz', '.html', '.htm', '.xhtml', '.xml'];
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 const MAX_FILES = 3;
+const MAX_TOTAL_SIZE = 10 * 1024 * 1024; // 10 MB per ticket
+
+function isBlockedUpload(file) {
+  const mime = (file.mimetype || '').toLowerCase().split(';')[0].trim();
+  if (BLOCKED_MIME_TYPES.includes(mime)) return true;
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  return BLOCKED_EXTENSIONS.includes(ext);
+}
 
 const uploadDir = path.resolve(__dirname, '../../../uploads/support');
 if (!fs.existsSync(uploadDir)) {
@@ -27,7 +44,14 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (_req, file, cb) => {
-  if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+  if (isBlockedUpload(file)) {
+    return cb(Object.assign(
+      new Error('SVG and HTML uploads are not allowed'),
+      { status: 400 }
+    ));
+  }
+  const mime = (file.mimetype || '').toLowerCase().split(';')[0].trim();
+  if (ALLOWED_MIME_TYPES.includes(mime)) {
     cb(null, true);
   } else {
     cb(Object.assign(
@@ -60,7 +84,25 @@ async function supportUploadMiddleware(req, res, next) {
       return next();
     }
 
+    if (req.files.length > MAX_FILES) {
+      cleanupFiles(req.files);
+      return res.status(400).json({ error: 'Maximum 3 attachments allowed per ticket' });
+    }
+
+    const totalSize = req.files.reduce((sum, f) => sum + (f.size || 0), 0);
+    if (totalSize > MAX_TOTAL_SIZE) {
+      cleanupFiles(req.files);
+      return res.status(400).json({ error: 'Total attachment size must be 10 MB or smaller per ticket' });
+    }
+
     for (const file of req.files) {
+      if (isBlockedUpload(file)) {
+        cleanupFiles(req.files);
+        return res.status(400).json({
+          error: `File "${file.originalname}" is not allowed — SVG and HTML uploads are rejected`,
+        });
+      }
+
       if (!matchesMagicBytes(file.path, file.mimetype)) {
         cleanupFiles(req.files);
         return res.status(400).json({
@@ -70,6 +112,14 @@ async function supportUploadMiddleware(req, res, next) {
 
       const isInfected = await tryClamScan(file.path);
       if (isInfected) {
+        cleanupFiles(req.files);
+        return res.status(400).json({
+          error: `File "${file.originalname}" was rejected by the malware scanner`,
+        });
+      }
+
+      const scanResult = await scanUpload(file.path);
+      if (scanResult && scanResult.infected) {
         cleanupFiles(req.files);
         return res.status(400).json({
           error: `File "${file.originalname}" was rejected by the malware scanner`,

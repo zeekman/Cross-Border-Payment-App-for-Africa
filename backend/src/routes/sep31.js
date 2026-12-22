@@ -2,6 +2,7 @@ const router = require('express').Router();
 const { body, param, validationResult } = require('express-validator');
 const { getInfo, createTransaction, getTransaction, updateTransactionStatus } = require('../controllers/sep31Controller');
 const authMiddleware = require('../middleware/auth');
+const idempotency = require('../middleware/idempotency');
 
 /** Runs express-validator results and short-circuits with 400 on failure. */
 const validate = (req, res, next) => {
@@ -11,6 +12,13 @@ const validate = (req, res, next) => {
 };
 
 /**
+ * SEP-31 endpoints intentionally remain mounted at `/api/sep31/...` (not under
+ * `/api/v1`) because the Stellar SEP-31 specification defines these paths.
+ * They are excluded from the API versioning scheme and deprecation policy
+ * described in `docs/api-versioning.md`.
+ */
+
+/**
  * @openapi
  * /api/sep31/info:
  *   get:
@@ -18,7 +26,8 @@ const validate = (req, res, next) => {
  *     description: >
  *       Returns the list of assets supported for cross-border payments and the
  *       SEP-12 fields required for senders and receivers. Conforms to the
- *       Stellar SEP-31 /info specification.
+ *       Stellar SEP-31 /info specification. This path is fixed by the SEP-31
+ *       spec and is excluded from the `/api/v1` versioning scheme.
  *     tags: [SEP-31]
  *     responses:
  *       200:
@@ -64,7 +73,9 @@ router.get('/info', getInfo);
  *     description: >
  *       Creates a new cross-border payment transaction. The authenticated user
  *       is the sender. KYC status is checked automatically. Required fields are
- *       validated against the anchor's /info schema when reachable.
+ *       validated against the anchor's /info schema when reachable. This path
+ *       is fixed by the SEP-31 spec and is excluded from the `/api/v1`
+ *       versioning scheme.
  *     tags: [SEP-31]
  *     security:
  *       - bearerAuth: []
@@ -179,6 +190,7 @@ router.post(
       .isObject().withMessage('fields must be an object'),
   ],
   validate,
+  idempotency,
   createTransaction
 );
 
@@ -189,7 +201,9 @@ router.post(
  *     summary: Get a SEP-31 transaction by ID
  *     description: >
  *       Returns the current status and details of a SEP-31 cross-border payment
- *       transaction. Only the transaction's sender may retrieve it.
+ *       transaction. Only the transaction's sender may retrieve it. This path
+ *       is fixed by the SEP-31 spec and is excluded from the `/api/v1`
+ *       versioning scheme.
  *     tags: [SEP-31]
  *     security:
  *       - bearerAuth: []
@@ -264,6 +278,65 @@ router.get(
   getTransaction
 );
 
+/**
+ * @openapi
+ * /api/sep31/transactions/{id}/status:
+ *   patch:
+ *     summary: Update a SEP-31 transaction status
+ *     description: >
+ *       Updates the status of a SEP-31 transaction. This path is fixed by the
+ *       SEP-31 spec and is excluded from the `/api/v1` versioning scheme.
+ *     tags: [SEP-31]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: UUID of the SEP-31 transaction
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - status
+ *             properties:
+ *               status:
+ *                 type: string
+ *                 enum: [pending, completed, error, refunded]
+ *     responses:
+ *       200:
+ *         description: Transaction status updated
+ *       400:
+ *         description: Validation error
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       401:
+ *         description: Unauthorized — missing or invalid JWT
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       404:
+ *         description: Transaction not found
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       500:
+ *         description: Internal server error
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ */
 router.patch('/transactions/:id/status',
   authMiddleware,
   [
