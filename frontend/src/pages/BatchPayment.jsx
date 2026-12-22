@@ -173,6 +173,9 @@ export default function BatchPayment() {
   const [recipients, setRecipients] = useState([createEmptyRecipient()]);
   const [validationErrors, setValidationErrors] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [previewStale, setPreviewStale] = useState(false);
   const [results, setResults] = useState(null);
   const [rowStatuses, setRowStatuses] = useState({}); // { [index]: { status, error, txHash } }
   const [polling, setPolling] = useState(false);
@@ -302,6 +305,53 @@ export default function BatchPayment() {
 
   const hasInvalidRows = validationErrors.length > 0;
 
+  const buildBatchPayload = () => {
+    const payload = {
+      asset,
+      recipients: validRecipients.map((recipient) => ({
+        recipient_address: recipient.recipient_address.trim(),
+        amount: parseFloat(recipient.amount),
+      })),
+    };
+
+    if (memo.trim()) {
+      payload.memo = memo.trim();
+      payload.memo_type = memoType;
+    }
+
+    return payload;
+  };
+
+  const clearPreview = () => {
+    setPreview(null);
+    setPreviewStale(false);
+  };
+
+  const handlePreview = async () => {
+    if (!filledRecipients.length) {
+      toast.error(t('batch.addOne'));
+      return;
+    }
+
+    const isValid = validateCurrentRecipients();
+    if (!isValid) {
+      toast.error(t('batch.fixToSubmit'));
+      return;
+    }
+
+    try {
+      setPreviewing(true);
+      const response = await api.post('/payments/batch/preview', buildBatchPayload());
+      setPreview(response.data);
+      setPreviewStale(false);
+    } catch (error) {
+      const responseData = error.response?.data;
+      toast.error(responseData?.error || responseData?.message || t('batch.previewFailed'));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
   const handleRecipientChange = (index, field, value) => {
     setRecipients((current) =>
       current.map((recipient, currentIndex) =>
@@ -310,6 +360,7 @@ export default function BatchPayment() {
     );
     // Clear validation errors when user makes changes
     setValidationErrors([]);
+    clearPreview();
   };
 
   const handleCsvUpload = async (event) => {
@@ -328,6 +379,7 @@ export default function BatchPayment() {
       setRecipients(parsed.slice(0, MAX_BATCH_SIZE));
       setValidationErrors(errors.slice(0, MAX_BATCH_SIZE));
       setResults(null);
+      clearPreview();
       
       if (errors.length > 0) {
         toast.error(t('batch.csvErrors', { count: errors.length }));
@@ -356,6 +408,7 @@ export default function BatchPayment() {
   const addRecipient = () => {
     if (recipients.length >= MAX_BATCH_SIZE) return;
     setRecipients((current) => [...current, createEmptyRecipient()]);
+    clearPreview();
   };
 
   const removeRecipient = (index) => {
@@ -364,6 +417,7 @@ export default function BatchPayment() {
       return next.length ? next : [createEmptyRecipient()];
     });
     setValidationErrors([]);
+    clearPreview();
   };
 
   const handleSubmit = async (event) => {
@@ -387,17 +441,9 @@ export default function BatchPayment() {
       setSubmitting(true);
       retryIdemRefs.current.clear();
 
-      const payload = {
-        asset,
-        recipients: validRecipients.map((recipient) => ({
-          recipient_address: recipient.recipient_address.trim(),
-          amount: parseFloat(recipient.amount),
-        })),
-      };
-
-      if (memo.trim()) {
-        payload.memo = memo.trim();
-        payload.memo_type = memoType;
+      const payload = buildBatchPayload();
+      if (preview?.preview_id) {
+        payload.preview_id = preview.preview_id;
       }
 
       const response = await postWithIdempotency('/payments/batch', payload, idemRef.current.get(), {
@@ -419,6 +465,12 @@ export default function BatchPayment() {
     } catch (error) {
       idemRef.current.resetUnlessLost(error);
       const responseData = error.response?.data;
+      if (error.response?.status === 409) {
+        setPreviewStale(true);
+        setPreview(null);
+        toast.error(responseData?.error || responseData?.message || t('batch.previewStale'));
+        return;
+      }
       if (responseData?.results) {
         setResults(responseData);
       }
@@ -473,7 +525,10 @@ export default function BatchPayment() {
               <label className="text-sm text-gray-400 mb-2 block">{t('batch.asset')}</label>
               <select
                 value={asset}
-                onChange={(event) => setAsset(event.target.value)}
+                onChange={(event) => {
+                  setAsset(event.target.value);
+                  clearPreview();
+                }}
                 className="w-full bg-gray-800 border border-gray-700 rounded-2xl px-4 py-3 text-white"
               >
                 {CURRENCIES.map((currency) => (
@@ -490,14 +545,20 @@ export default function BatchPayment() {
                 <input
                   type="text"
                   value={memo}
-                  onChange={(event) => setMemo(event.target.value)}
+                  onChange={(event) => {
+                    setMemo(event.target.value);
+                    clearPreview();
+                  }}
                   maxLength={memoType === 'text' ? 28 : 64}
                   placeholder={t('batch.memoPlaceholder')}
                   className="w-full bg-gray-800 border border-gray-700 rounded-2xl px-4 py-3 text-white placeholder-gray-500"
                 />
                 <select
                   value={memoType}
-                  onChange={(event) => setMemoType(event.target.value)}
+                  onChange={(event) => {
+                    setMemoType(event.target.value);
+                    clearPreview();
+                  }}
                   className="w-full bg-gray-800 border border-gray-700 rounded-2xl px-4 py-3 text-white"
                 >
                   <option value="text">{t('batch.memoText')}</option>
@@ -670,16 +731,96 @@ export default function BatchPayment() {
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting || !validRecipients.length || hasInvalidRows}
-            className="w-full md:w-auto inline-flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-3 rounded-2xl font-semibold"
-            title={hasInvalidRows ? t('batch.fixToSubmit') : ''}
-            data-testid="batch-submit"
-          >
-            {submitting ? <FileUp size={18} className="animate-pulse" /> : <Send size={18} />}
-            {hasInvalidRows ? t('batch.fixErrors') : t('batch.submit')}
-          </button>
+          {previewStale && (
+            <div className="bg-yellow-950/30 border border-yellow-500/50 rounded-2xl px-4 py-3 text-yellow-300 text-sm" data-testid="batch-preview-stale">
+              {t('batch.previewStale')}
+            </div>
+          )}
+
+          {preview && (
+            <div className="bg-gray-950 border border-gray-800 rounded-3xl overflow-hidden" data-testid="batch-preview">
+              <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between px-4 py-3 border-b border-gray-800">
+                <div>
+                  <p className="text-sm text-gray-400">{t('batch.previewTitle')}</p>
+                  <p className="text-xs text-gray-500">
+                    {t('batch.previewTotals', {
+                      count: preview.totals?.count ?? (preview.rows || []).length,
+                      total: Number(preview.totals?.total_amount ?? 0).toFixed(7),
+                      fees: Number(preview.totals?.total_fee ?? 0).toFixed(7),
+                      asset,
+                    })}
+                  </p>
+                </div>
+                <div className="text-sm text-gray-300">
+                  {t('batch.requiredBalance', {
+                    amount: Number(preview.required_balance ?? 0).toFixed(7),
+                    asset,
+                  })}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead className="bg-gray-900 border-b border-gray-800">
+                    <tr className="text-left">
+                      <th className="px-4 py-3 text-xs uppercase tracking-wider text-gray-500">{t('batch.row')}</th>
+                      <th className="px-4 py-3 text-xs uppercase tracking-wider text-gray-500">{t('batch.status')}</th>
+                      <th className="px-4 py-3 text-xs uppercase tracking-wider text-gray-500">{t('batch.issues')}</th>
+                      <th className="px-4 py-3 text-xs uppercase tracking-wider text-gray-500">{t('batch.fee')}</th>
+                      <th className="px-4 py-3 text-xs uppercase tracking-wider text-gray-500">{t('batch.netAmount')}</th>
+                      <th className="px-4 py-3 text-xs uppercase tracking-wider text-gray-500">{t('batch.delivery')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-800">
+                    {(preview.rows || []).map((row) => (
+                      <tr key={row.index} className="hover:bg-gray-900/50">
+                        <td className="px-4 py-3 text-gray-300 font-mono text-sm">{row.index + 1}</td>
+                        <td className="px-4 py-3 text-sm">
+                          <span className={
+                            row.status === 'ok' ? 'text-green-400' :
+                            row.status === 'warning' ? 'text-yellow-400' :
+                            'text-red-400'
+                          }>
+                            {row.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-gray-400 text-xs">
+                          {(row.issues || []).length ? row.issues.join(', ') : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-gray-300 font-mono text-sm">{Number(row.fee ?? 0).toFixed(7)}</td>
+                        <td className="px-4 py-3 text-gray-300 font-mono text-sm">{Number(row.net_amount ?? 0).toFixed(7)}</td>
+                        <td className="px-4 py-3 text-gray-400 text-xs">{row.delivery}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3 md:flex-row">
+            <button
+              type="button"
+              onClick={handlePreview}
+              disabled={previewing || submitting || !validRecipients.length || hasInvalidRows}
+              className="w-full md:w-auto inline-flex items-center justify-center gap-2 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-3 rounded-2xl font-semibold"
+              data-testid="batch-preview-button"
+            >
+              {previewing ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle size={18} />}
+              {t('batch.preview')}
+            </button>
+
+            <button
+              type="submit"
+              disabled={submitting || previewing || !validRecipients.length || hasInvalidRows}
+              className="w-full md:w-auto inline-flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-3 rounded-2xl font-semibold"
+              title={hasInvalidRows ? t('batch.fixToSubmit') : ''}
+              data-testid="batch-submit"
+            >
+              {submitting ? <FileUp size={18} className="animate-pulse" /> : <Send size={18} />}
+              {hasInvalidRows ? t('batch.fixErrors') : t('batch.submit')}
+            </button>
+          </div>
         </form>
       </div>
 

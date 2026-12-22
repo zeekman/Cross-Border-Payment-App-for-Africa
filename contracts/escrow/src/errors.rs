@@ -74,7 +74,7 @@ pub enum Error {
     DisputeNotFound = 31,
     /// Not enough accumulated fees.
     InsufficientFees = 32,
-    /// Batch has more than 20 entries.
+    /// Batch has more than `MAX_BATCH_SIZE` (20) entries.
     BatchTooLarge = 33,
     /// Batch is empty.
     BatchEmpty = 34,

@@ -26,16 +26,20 @@ export default function SupportTickets() {
   const [submitting, setSubmitting] = useState(false);
   const [tickets, setTickets] = useState([]);
   const [ticketsLoading, setTicketsLoading] = useState(true);
+  const [ticketsError, setTicketsError] = useState(null);
   const sectionRef = useRef(null);
 
   const loadTickets = useCallback(async () => {
+    setTicketsLoading(true);
+    setTicketsError(null);
     try {
       const res = await api.get('/support/tickets');
       setTickets(res.data.tickets || []);
     } catch (err) {
-      toast.error(apiErrorMessage(err));
-    } catch {
-      // non-critical, silently ignore
+      // 401 is handled globally by the auth interceptor; show inline error otherwise
+      if (err?.response?.status !== 401) {
+        setTicketsError(apiErrorMessage(err));
+      }
     } finally {
       setTicketsLoading(false);
     }
@@ -170,6 +174,17 @@ export default function SupportTickets() {
 
       {ticketsLoading ? (
         <p className="text-gray-500 text-sm text-center py-4">{t('common.loading')}</p>
+      ) : ticketsError ? (
+        <div className="text-center py-4" role="alert">
+          <p className="text-red-400 text-sm mb-2">{ticketsError}</p>
+          <button
+            type="button"
+            onClick={loadTickets}
+            className="text-primary-500 hover:text-primary-400 text-sm"
+          >
+            {t('common.retry', 'Retry')}
+          </button>
+        </div>
       ) : tickets.length === 0 ? (
         <p className="text-gray-500 text-sm text-center py-4">{t('support.none')}</p>
       ) : (

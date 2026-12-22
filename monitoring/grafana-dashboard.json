@@ -461,6 +461,28 @@
           "instant": true
         }
       ]
+    },
+    {
+      "id": 104,
+      "type": "timeseries",
+      "title": "Deprecated endpoint requests (by route)",
+      "description": "Usage of deprecated aliases such as /api/wallet/contacts (sunset enforced by CONTACTS_SUNSET in app.js). Watch for zero before removing the alias.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 75,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (route) (rate(deprecated_endpoint_requests_total[5m]))",
+          "legendFormat": "{{route}}"
+        }
+      ]
     }
   ]
 }

@@ -39,10 +39,18 @@ async function postChallenge(req, res, next) {
 
     const account = tx.source;
 
-    // Verify the challenge
-    const isValid = verifyChallenge(account, transaction);
+    // Verify the challenge (SEP-10 compliant error bodies on rejection)
+    let isValid;
+    try {
+      isValid = await verifyChallenge(account, transaction, { throwOnError: true });
+    } catch (err) {
+      if (err && err.sep10) {
+        return res.status(400).json({ error: err.code, message: err.message });
+      }
+      throw err;
+    }
     if (!isValid) {
-      return res.status(400).json({ error: 'Invalid challenge signature' });
+      return res.status(400).json({ error: 'invalid_challenge', message: 'Invalid challenge signature' });
     }
 
     // Find or create user by Stellar account

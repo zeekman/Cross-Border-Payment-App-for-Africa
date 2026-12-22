@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Outlet, NavLink, useNavigate, useLocation, useMatch } from 'react-router-dom';
-import { LayoutDashboard, Send, Download, Clock, Upload, User, LogOut, Sun, Moon, Bell, BellOff, AlertTriangle, ArrowUpDown, PiggyBank, Lock, Shield, MoreHorizontal, Layers, BarChart2, CalendarClock, Gift, Webhook, Briefcase } from 'lucide-react';
+import { LayoutDashboard, Send, Download, Clock, Upload, User, LogOut, Sun, Moon, Bell, BellOff, AlertTriangle, ArrowUpDown, PiggyBank, Lock, Shield, MoreHorizontal, Layers, BarChart2, CalendarClock, Gift, Webhook, Briefcase, Scale, Award } from 'lucide-react';
 import { useAuth, logoutState } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { usePushNotifications } from '../hooks/usePushNotifications';
@@ -24,6 +24,8 @@ const moreItems = [
   { to: '/scheduled', icon: CalendarClock, label: 'Scheduled' },
   { to: '/analytics', icon: BarChart2, label: 'Analytics' },
   { to: '/referrals', icon: Gift, label: 'Referrals' },
+  { to: '/rewards', icon: Award, label: 'Rewards' },
+  { to: '/disputes', icon: Scale, label: 'Disputes' },
   { to: '/webhooks', icon: Webhook, label: 'Webhooks' },
   { to: '/business', icon: Briefcase, label: 'Business' },
   { to: '/profile', icon: User, label: 'Profile' },
@@ -33,6 +35,8 @@ const moreItems = [
   { to: '/save', icon: PiggyBank, labelKey: 'nav.save' },
   { to: '/receive', icon: Download, labelKey: 'nav.receive' },
   { to: '/escrow', icon: Lock, labelKey: 'nav.escrow' },
+  { to: '/disputes', icon: Scale, labelKey: 'nav.disputes' },
+  { to: '/rewards', icon: Award, labelKey: 'nav.rewards' },
   { to: '/history', icon: Clock, labelKey: 'nav.history' },
   { to: '/profile', icon: User, labelKey: 'nav.profile' },
 ];

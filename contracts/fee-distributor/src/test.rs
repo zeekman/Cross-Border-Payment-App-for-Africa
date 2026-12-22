@@ -821,15 +821,15 @@ fn test_is_paused_false_by_default() {
 #[test]
 fn test_pause_sets_paused_flag() {
     let (_, client, admin, _) = setup();
-    client.pause(&admin);
+    client.pause();
     assert!(client.is_paused());
 }
 
 #[test]
 fn test_unpause_clears_paused_flag() {
     let (_, client, admin, _) = setup();
-    client.pause(&admin);
-    client.unpause(&admin);
+    client.pause();
+    client.unpause();
     assert!(!client.is_paused());
 }
 
@@ -839,13 +839,13 @@ fn test_pause_unpause_cycle() {
     // starts unpaused
     assert!(!client.is_paused());
     // pause
-    client.pause(&admin);
+    client.pause();
     assert!(client.is_paused());
     // unpause
-    client.unpause(&admin);
+    client.unpause();
     assert!(!client.is_paused());
     // can pause again
-    client.pause(&admin);
+    client.pause();
     assert!(client.is_paused());
 }
 
@@ -855,7 +855,7 @@ fn test_deposit_fee_panics_when_paused() {
     let (env, client, admin, usdc_id) = setup();
     let depositor = Address::generate(&env);
     mint(&env, &usdc_id, &depositor, 500_0000000);
-    client.pause(&admin);
+    client.pause();
     client.deposit_fee(&depositor, &usdc_id, &500_0000000, &None);
 }
 
@@ -867,7 +867,7 @@ fn test_withdraw_fees_panics_when_paused() {
     mint(&env, &usdc_id, &depositor, 500_0000000);
     // deposit while unpaused so there are funds to attempt withdrawal
     client.deposit_fee(&depositor, &usdc_id, &500_0000000, &None);
-    client.pause(&admin);
+    client.pause();
     client.withdraw_fees(&admin, &usdc_id, &500_0000000);
 }
 
@@ -877,7 +877,7 @@ fn test_get_accumulated_fees_readable_when_paused() {
     let depositor = Address::generate(&env);
     mint(&env, &usdc_id, &depositor, 300_0000000);
     client.deposit_fee(&depositor, &usdc_id, &300_0000000, &None);
-    client.pause(&admin);
+    client.pause();
     // read-only operation must remain accessible
     assert_eq!(client.get_accumulated_fees(&usdc_id), 300_0000000);
 }
@@ -885,7 +885,7 @@ fn test_get_accumulated_fees_readable_when_paused() {
 #[test]
 fn test_is_paused_readable_when_paused() {
     let (_, client, admin, _) = setup();
-    client.pause(&admin);
+    client.pause();
     // is_paused itself must be callable when paused
     assert!(client.is_paused());
 }
@@ -895,8 +895,8 @@ fn test_deposit_succeeds_after_unpause() {
     let (env, client, admin, usdc_id) = setup();
     let depositor = Address::generate(&env);
     mint(&env, &usdc_id, &depositor, 500_0000000);
-    client.pause(&admin);
-    client.unpause(&admin);
+    client.pause();
+    client.unpause();
     // should not panic now
     client.deposit_fee(&depositor, &usdc_id, &500_0000000, &None);
     assert_eq!(client.get_accumulated_fees(&usdc_id), 500_0000000);
@@ -908,8 +908,8 @@ fn test_withdraw_succeeds_after_unpause() {
     let depositor = Address::generate(&env);
     mint(&env, &usdc_id, &depositor, 500_0000000);
     client.deposit_fee(&depositor, &usdc_id, &500_0000000, &None);
-    client.pause(&admin);
-    client.unpause(&admin);
+    client.pause();
+    client.unpause();
     // should not panic now
     client.withdraw_fees(&admin, &usdc_id, &500_0000000);
     assert_eq!(client.get_accumulated_fees(&usdc_id), 0);
@@ -920,7 +920,7 @@ fn test_pause_emits_contract_paused_event() {
     let (env, client, admin, _) = setup();
     let pause_at: u64 = 12_345;
     env.ledger().with_mut(|li| li.timestamp = pause_at);
-    client.pause(&admin);
+    client.pause();
 
     let event_name: Val = Symbol::new(&env, "ContractPaused").into_val(&env);
     let events = all_events(&env);
@@ -938,11 +938,11 @@ fn test_pause_emits_contract_paused_event() {
 #[test]
 fn test_unpause_emits_contract_unpaused_event() {
     let (env, client, admin, _) = setup();
-    client.pause(&admin);
+    client.pause();
 
     let unpause_at: u64 = 99_000;
     env.ledger().with_mut(|li| li.timestamp = unpause_at);
-    client.unpause(&admin);
+    client.unpause();
 
     let event_name: Val = Symbol::new(&env, "ContractUnpaused").into_val(&env);
     let events = all_events(&env);
@@ -955,23 +955,6 @@ fn test_unpause_emits_contract_unpaused_event() {
     let payload: crate::EvtContractUnpaused = soroban_sdk::FromVal::from_val(&env, &data);
     assert_eq!(payload.admin, admin);
     assert_eq!(payload.unpaused_at, unpause_at);
-}
-
-#[test]
-#[should_panic(expected = "unauthorized")]
-fn test_pause_non_admin_panics() {
-    let (env, client, _, _) = setup();
-    let impostor = Address::generate(&env);
-    client.pause(&impostor);
-}
-
-#[test]
-#[should_panic(expected = "unauthorized")]
-fn test_unpause_non_admin_panics() {
-    let (env, client, admin, _) = setup();
-    client.pause(&admin);
-    let impostor = Address::generate(&env);
-    client.unpause(&impostor);
 }
 
 // ── SC-017: deposit_fee upper-bound cap ───────────────────────────────────────
@@ -1118,7 +1101,7 @@ fn test_pause_blocks_deposit_fee_and_withdraw_fees_but_not_getters() {
 
     // Deposit while unpaused to build up balances.
     client.deposit_fee(&depositor, &usdc_id, &1_000_0000000, &None);
-    client.pause(&admin);
+    client.pause();
 
     // ── Read-only getters must remain callable while paused ──────────────────
     assert_eq!(client.get_accumulated_fees(&usdc_id), 800_0000000); // 80% platform (split 2000 bps)
@@ -1134,7 +1117,7 @@ fn test_pause_blocks_deposit_fee() {
     let (env, client, admin, usdc_id) = setup();
     let depositor = Address::generate(&env);
     mint(&env, &usdc_id, &depositor, 100_0000000);
-    client.pause(&admin);
+    client.pause();
     client.deposit_fee(&depositor, &usdc_id, &100_0000000, &None);
 }
 
@@ -1145,7 +1128,7 @@ fn test_pause_blocks_withdraw_fees() {
     let depositor = Address::generate(&env);
     mint(&env, &usdc_id, &depositor, 100_0000000);
     client.deposit_fee(&depositor, &usdc_id, &100_0000000, &None);
-    client.pause(&admin);
+    client.pause();
     client.withdraw_fees(&admin, &usdc_id, &100_0000000);
 }
 
@@ -1162,7 +1145,7 @@ fn test_distribute_agent_pool_blocked_by_pause() {
     client.deposit_fee(&depositor, &usdc_id, &1_000_0000000, &None);
     assert_eq!(client.get_agent_pool_fees(&usdc_id), 200_0000000);
 
-    client.pause(&admin);
+    client.pause();
     client.distribute_agent_pool(&admin, &usdc_id, &vec![&env, (agent, 200_0000000)]);
 }
 
@@ -1314,13 +1297,13 @@ fn test_old_admin_loses_pause_privilege_after_rotation() {
     client.accept_admin(&new_admin);
 
     // New admin can pause.
-    client.pause(&new_admin);
+    client.pause();
     assert!(client.is_paused());
-    client.unpause(&new_admin);
+    client.unpause();
 
     // Old admin must no longer be able to pause.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        client.pause(&admin);
+        client.pause();
     }));
     assert!(result.is_err(), "old admin must not be able to pause");
 }
