@@ -125,21 +125,6 @@ pub struct PendingAdmin {
 
 #[derive(Debug, Clone)]
 #[contracttype]
-pub struct AttestationRevoked {
-    pub user: Address,
-    pub tier: KycTier,
-}
-
-#[derive(Debug, Clone)]
-#[contracttype]
-pub struct BatchRevocationCompleted {
-    pub count: u32,
-    pub admin: Address,
-    pub timestamp: u64,
-}
-
-#[derive(Debug, Clone)]
-#[contracttype]
 pub struct Initialized {
     pub admin: Address,
     pub timestamp: u64,
@@ -156,21 +141,25 @@ pub struct KycAttestedEvent {
     pub is_renewal: bool,
 }
 
-/// Payload of the `("kyc_revoked", user, tier)` event.
+/// Payload of the `("kyc_revoked", user, tier)` event. `user` and `tier` are
+/// repeated from the topics so the payload is self-contained.
 #[derive(Debug, Clone)]
 #[contracttype]
 pub struct KycRevokedEvent {
+    pub user: Address,
+    pub tier: KycTier,
     pub admin: Address,
     pub revoked_at: u64,
     pub revocation_count: u32,
 }
 
-/// Payload of the `("kyc_batch_revoked",)` event.
+/// Payload of the `("kyc_batch_revoked",)` event, emitted once per batch call.
 #[derive(Debug, Clone)]
 #[contracttype]
 pub struct KycBatchRevokedEvent {
     pub admin: Address,
     pub count: u32,
+    pub revoked_at: u64,
 }
 
 /// Payload of the `("MaxValidityUpdated", tier)` event.
@@ -422,8 +411,10 @@ impl KycAttestationContract {
         }
 
         env.events().publish(
-            (Symbol::new(&env, "kyc_revoked"), user, tier),
+            (Symbol::new(&env, "kyc_revoked"), user.clone(), tier),
             KycRevokedEvent {
+                user,
+                tier,
                 admin,
                 revoked_at: now,
                 revocation_count: record.revocation_count,
@@ -477,9 +468,8 @@ impl KycAttestationContract {
 
     /// Revoke every tier for up to `MAX_BATCH_SIZE` users in one invocation.
     ///
-    /// Emits the same events as [`Self::batch_revoke`]: `kyc_revoked` and
-    /// `AttestationRevoked` per revoked record, then `kyc_batch_revoked` and
-    /// `BatchRevocationCompleted` once.
+    /// Emits the same events as [`Self::batch_revoke`]: one `kyc_revoked` per
+    /// revoked record, then one `kyc_batch_revoked` summary.
     pub fn batch_revoke_all_tiers(env: Env, admin: Address, users: soroban_sdk::Vec<Address>) {
         Self::bump_instance(&env);
         admin.require_auth();
@@ -601,16 +591,11 @@ pub use governance::{CONTRACT_VERSION, UPGRADE_TIMELOCK_SECS};
         env.events().publish(
             (Symbol::new(env, "kyc_revoked"), user.clone(), tier),
             KycRevokedEvent {
+                user: user.clone(),
+                tier,
                 admin: admin.clone(),
                 revoked_at: now,
                 revocation_count: record.revocation_count,
-            },
-        );
-        env.events().publish(
-            (Symbol::new(env, "AttestationRevoked"),),
-            AttestationRevoked {
-                user: user.clone(),
-                tier,
             },
         );
         true
@@ -620,16 +605,9 @@ pub use governance::{CONTRACT_VERSION, UPGRADE_TIMELOCK_SECS};
         env.events().publish(
             (Symbol::new(env, "kyc_batch_revoked"),),
             KycBatchRevokedEvent {
-                admin: admin.clone(),
-                count,
-            },
-        );
-        env.events().publish(
-            (Symbol::new(env, "BatchRevocationCompleted"),),
-            BatchRevocationCompleted {
-                count,
                 admin,
-                timestamp: now,
+                count,
+                revoked_at: now,
             },
         );
     }
