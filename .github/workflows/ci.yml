@@ -437,7 +437,21 @@ jobs:
 
     - name: Test all contracts
       working-directory: contracts
-      run: cargo test --workspace
+      run: |
+        set -o pipefail
+        # --nocapture lets the budget harness's table rows (SC-215) reach the log.
+        cargo test --workspace -- --nocapture 2>&1 | tee /tmp/contracts-test.log
+
+    - name: Resource budget summary (SC-215)
+      if: always()
+      run: |
+        {
+          echo "### Contract resource budgets (CPU insns / mem bytes vs baseline)"
+          echo
+          echo "| entry point | cpu | baseline | delta cpu | mem | baseline | delta mem | status |"
+          echo "|---|---:|---:|---:|---:|---:|---:|---|"
+          grep -E '^\| ' /tmp/contracts-test.log || echo "| _no budget rows were produced_ | | | | | | | |"
+        } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Format check (contracts workspace)
       working-directory: contracts

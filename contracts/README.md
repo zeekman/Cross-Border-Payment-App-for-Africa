@@ -440,6 +440,36 @@ cd contracts
 cargo test --workspace
 ```
 
+### Resource budgets (CPU / memory regression gate)
+
+Each contract's `src/test_budget.rs` measures the CPU instructions and memory bytes of hot entry
+points through the shared harness in `test-support/budget.rs` and compares them with
+`contracts/budgets.json`. A call fails the test when it exceeds its baseline by more than
+**10%** (`TOLERANCE_PCT`). Every measured row is printed as a table, and CI publishes that table
+to the job summary.
+
+Baseline entries are keyed `contract::entry_point`, with an optional `[scenario]` suffix for
+large-state variants (for example `escrow::create_escrow[100 escrows]`).
+
+**Behaviour in CI:** a measured name with no entry in `budgets.json` fails the run (`CI` is set),
+so a new hot path cannot merge without a recorded baseline. Locally it only warns.
+
+**Updating a baseline intentionally** (after a change that legitimately raises or lowers cost):
+
+1. Confirm the increase is expected. The cost of a fee-bearing call is user-facing, so get review
+   on the change before recording a higher number.
+2. Re-record the measured values from the `contracts/` directory:
+   ```bash
+   cd contracts
+   UPDATE_BUDGETS=1 cargo test budget_
+   ```
+   Only the names exercised by the run are rewritten. Other entries are preserved.
+3. Review the diff of `budgets.json`, then commit it together with the code change and state
+   the reason in the PR description.
+
+Never edit `budgets.json` by hand to make a failing check pass. Re-recording is the only sanctioned
+way to change a value.
+
 ### Formatting and linting
 
 CI enforces both of these across the `contracts/` workspace (formatting style is set in
