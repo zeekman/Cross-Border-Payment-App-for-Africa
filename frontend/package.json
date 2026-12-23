@@ -29,13 +29,14 @@
     "workbox-window": "^7.4.1"
   },
   "devDependencies": {
+    "@lhci/cli": "^0.14.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "autoprefixer": "^10.7.1",
     "postcss": "^8.5.35",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
@@ -58,6 +59,7 @@
     "format:check": "prettier --check \"**/*.{js,jsx,json,md,html,css}\"",
     "i18n:check": "node scripts/check-translation-parity.js",
     "i18n:stub": "node scripts/generate-translation-stub.js",
+    "lighthouse:ci": "lhci autorun --config=./lighthouserc.json",
     "prepare": "cd .. && husky frontend/.husky"
   },
   "lint-staged": {
