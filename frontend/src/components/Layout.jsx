@@ -103,9 +103,11 @@ export default function Layout() {
   };
 
   const [moreOpen, setMoreOpen] = useState(false);
-  const sheetItems = user?.role === 'admin'
-    ? [...moreItems, { to: '/admin', icon: Shield, label: 'Admin' }]
-    : moreItems;
+  const sheetItems = [
+    ...moreItems,
+    ...(user?.role === 'agent' ? [{ to: '/agent', icon: Briefcase, labelKey: 'agent.nav' }] : []),
+    ...(user?.role === 'admin' ? [{ to: '/admin', icon: Shield, label: 'Admin' }] : []),
+  ];
   const moreActive = sheetItems.some(({ to }) => location.pathname === to || location.pathname.startsWith(`${to}/`));
 
   useEffect(() => { setMoreOpen(false); }, [location.pathname]);

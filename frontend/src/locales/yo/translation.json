@@ -748,6 +748,96 @@
       "closed": "Ti pa"
     }
   },
+  "agent": {
+    "nav": "Aṣoju",
+    "tabs": {
+      "label": "Àwọn apá aṣoju",
+      "queue": "Àkójọ",
+      "earnings": "Owó tí a rí"
+    },
+    "groups": {
+      "awaiting_payout": "Ń dúró de ìsanwó",
+      "partially_paid": "A ti san apá kan",
+      "completed": "Ti parí"
+    },
+    "age": {
+      "minutes": "ìṣẹ́jú {{count}} sẹ́yìn",
+      "hours": "wákàtí {{count}} sẹ́yìn",
+      "days": "ọjọ́ {{count}} sẹ́yìn"
+    },
+    "method": {
+      "cash": "Owó ní ọwọ́",
+      "mobile_money": "Owó alágbéka",
+      "bank": "Báńkì"
+    },
+    "offline": {
+      "banner": "O ò sí lórí ayélujára. Ìjẹ́rìísí tí o fi ránṣẹ́ báyìí ni a ó pamọ́, a ó sì fi ránṣẹ́ nígbà tí o bá padà sórí ayélujára.",
+      "partialDisabled": "Ìsanwó apá kan nílò ìsopọ̀ ayélujára."
+    },
+    "sync": {
+      "heading": "{{count}} ń dúró de ìmúṣiṣẹ́pọ̀",
+      "pending": "Ń dúró de ìmúṣiṣẹ́pọ̀",
+      "failed": "Ìmúṣiṣẹ́pọ̀ kùnà. Tún gbìyànjú tàbí pa rẹ́.",
+      "button": "Mú ṣiṣẹ́pọ̀ báyìí",
+      "syncing": "Ń mú ṣiṣẹ́pọ̀…",
+      "synced": "A ti mú ìjẹ́rìísí ìsanwó ṣiṣẹ́pọ̀.",
+      "discard": "Pa rẹ́",
+      "discarded": "A ti pa ìjẹ́rìísí tó wà nínú àkójọ rẹ́."
+    },
+    "queue": {
+      "title": "Escrow tí a yàn fún ọ",
+      "loading": "Ń gbé wọlé…",
+      "refreshing": "Ń sọ dì tuntun…",
+      "pullToRefresh": "Fà sílẹ̀ láti sọ dì tuntun",
+      "retry": "Tún gbìyànjú",
+      "empty": "Kò sí escrow tí a yàn fún ọ ní àkókò yìí.",
+      "unknownRecipient": "Olugba àìmọ̀"
+    },
+    "detail": {
+      "title": "Escrow",
+      "loading": "Ń gbé wọlé…",
+      "notFound": "A kò lè gbé escrow yìí wọlé.",
+      "back": "Padà sí àkójọ",
+      "recipient": "Olugba",
+      "breakdown": "Àlàyé iye owó",
+      "localAmount": "Iye owó àdúgbò",
+      "amount": "Iye escrow",
+      "fee": "Owó ìsọ̀rọ̀",
+      "released": "A ti sanwó tẹ́lẹ̀",
+      "remaining": "Tó kù",
+      "settled": "A ti san escrow yìí ní kíkún."
+    },
+    "confirm": {
+      "title": "Jẹ́rìí sí ìsanwó",
+      "method": "Ọ̀nà ìsanwó",
+      "methodPlaceholder": "Yan ọ̀nà",
+      "methodRequired": "Yan ọ̀nà ìsanwó.",
+      "reference": "Nọ́mbà ìtọ́kasí",
+      "referenceRequired": "Tẹ ìtọ́kasí tó ní ohun kikọ tó tó {{max}}.",
+      "receipt": "Fi fọ́tò ìwé ẹ̀rí kún un (kò ṣe dandan)",
+      "receiptTooLarge": "Ìwé ẹ̀rí gbọ́dọ̀ kéré ju 5 MB lọ.",
+      "submit": "Jẹ́rìí pẹ̀lú PIN",
+      "submitOffline": "Fi pamọ́ fún ìmúṣiṣẹ́pọ̀",
+      "success": "A ti jẹ́rìí ìsanwó.",
+      "queued": "A ti pamọ́. Ń dúró de ìmúṣiṣẹ́pọ̀ nígbà tí o bá padà sórí ayélujára."
+    },
+    "partial": {
+      "title": "Ìsanwó apá kan",
+      "amount": "Iye láti sanwó ({{asset}})",
+      "maxHint": "Títí dé {{max}}",
+      "invalidAmount": "Tẹ iye tó ju 0 lọ, tí kò sì ju {{max}} {{asset}} lọ.",
+      "submit": "Sanwó pẹ̀lú PIN",
+      "success": "A ti kọ ìsanwó apá kan sílẹ̀."
+    },
+    "earnings": {
+      "title": "Owó tí a rí",
+      "loading": "Ń gbé owó tí a rí wọlé…",
+      "pendingDistribution": "Ìpín tó ń dúró",
+      "pendingHint": "Láti inú àpò aṣoju, a ò tíì pín in.",
+      "feesByPeriod": "Owó ìsọ̀rọ̀ tí a rí fún àkókò",
+      "empty": "A ò tíì kọ owó ìsọ̀rọ̀ kankan sílẹ̀."
+    }
+  },
   "escrow": {
     "created": "A ti ṣẹ̀dá escrow ní àṣeyọrí",
     "create_failed": "Kùnà láti ṣẹ̀dá escrow",

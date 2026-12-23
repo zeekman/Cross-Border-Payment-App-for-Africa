@@ -1,4 +1,94 @@
 {
+  "agent": {
+    "nav": "Wakili",
+    "tabs": {
+      "label": "Sassan wakili",
+      "queue": "Jerin aiki",
+      "earnings": "Riba"
+    },
+    "groups": {
+      "awaiting_payout": "Suna jiran biya",
+      "partially_paid": "An biya wani ɓangare",
+      "completed": "An kammala"
+    },
+    "age": {
+      "minutes": "mintuna {{count}} da suka wuce",
+      "hours": "awanni {{count}} da suka wuce",
+      "days": "kwanaki {{count}} da suka wuce"
+    },
+    "method": {
+      "cash": "Kuɗi",
+      "mobile_money": "Kuɗin waya",
+      "bank": "Banki"
+    },
+    "offline": {
+      "banner": "Ba ka kan layi. Tabbatarwar da ka aika yanzu za a adana ta kuma a aika idan ka dawo kan layi.",
+      "partialDisabled": "Biyan wani ɓangare yana buƙatar intanet."
+    },
+    "sync": {
+      "heading": "{{count}} suna jiran daidaitawa",
+      "pending": "Yana jiran daidaitawa",
+      "failed": "Daidaitawa ya gaza. Sake gwadawa ko share.",
+      "button": "Daidaita yanzu",
+      "syncing": "Ana daidaitawa…",
+      "synced": "An daidaita tabbatar da biya.",
+      "discard": "Share",
+      "discarded": "An share tabbatarwar da ke jira."
+    },
+    "queue": {
+      "title": "Escrow da aka ba ka",
+      "loading": "Ana lodawa…",
+      "refreshing": "Ana sabuntawa…",
+      "pullToRefresh": "Ja ƙasa don sabuntawa",
+      "retry": "Sake gwadawa",
+      "empty": "Babu escrow da aka ba ka yanzu.",
+      "unknownRecipient": "Mai karɓa ba a sani ba"
+    },
+    "detail": {
+      "title": "Escrow",
+      "loading": "Ana lodawa…",
+      "notFound": "Ba a iya loda wannan escrow ba.",
+      "back": "Koma jerin aiki",
+      "recipient": "Mai karɓa",
+      "breakdown": "Bayanin adadi",
+      "localAmount": "Adadin cikin gida",
+      "amount": "Adadin escrow",
+      "fee": "Kuɗin sabis",
+      "released": "An riga an biya",
+      "remaining": "Abin da ya rage",
+      "settled": "An biya wannan escrow gaba ɗaya."
+    },
+    "confirm": {
+      "title": "Tabbatar da biya",
+      "method": "Hanyar biya",
+      "methodPlaceholder": "Zaɓi hanya",
+      "methodRequired": "Zaɓi hanyar biya.",
+      "reference": "Lambar magana",
+      "referenceRequired": "Shigar da magana har haruffa {{max}}.",
+      "receipt": "Ƙara hoton rasit (ba dole ba)",
+      "receiptTooLarge": "Rasit ya zama ƙasa da 5 MB.",
+      "submit": "Tabbatar da PIN",
+      "submitOffline": "Ajiye don daidaitawa",
+      "success": "An tabbatar da biya.",
+      "queued": "An adana. Yana jiran daidaitawa idan ka dawo kan layi."
+    },
+    "partial": {
+      "title": "Biyan wani ɓangare",
+      "amount": "Adadin da za a biya ({{asset}})",
+      "maxHint": "Har {{max}}",
+      "invalidAmount": "Shigar da adadin sama da 0 kuma bai wuce {{max}} {{asset}} ba.",
+      "submit": "Biya da PIN",
+      "success": "An rubuta biyan wani ɓangare."
+    },
+    "earnings": {
+      "title": "Riba",
+      "loading": "Ana loda riba…",
+      "pendingDistribution": "Rabon da ke jira",
+      "pendingHint": "Daga asusun wakilai, ba a raba ba tukuna.",
+      "feesByPeriod": "Kuɗin da aka samu ta lokaci",
+      "empty": "Ba a rubuta kuɗi ba tukuna."
+    }
+  },
   "paymentRequest": {
     "requestedBy": "Wanda ya nema",
     "unknown": "Ba a san mai nema ba",
