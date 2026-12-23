@@ -261,6 +261,10 @@ function AppRoutes() {
               path="support"
               element={<AdminLazy loader={() => import("./pages/admin/AdminSupport")} />}
             />
+            <Route
+              path="approvals"
+              element={<AdminLazy loader={() => import("./pages/admin/AdminApprovals")} />}
+            />
           </Route>
         </Route>
         <Route path="*" element={<NotFound />} />
