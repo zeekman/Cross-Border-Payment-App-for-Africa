@@ -919,6 +919,19 @@ soroban contract deploy \
 - Soroban uses `i128` for token amounts with checked arithmetic.
 - The escrow counter uses `checked_add` to prevent overflow.
 
+### Rounding (fees)
+- Fee = `amount * release_fee_bps / 10_000`, computed with `checked_mul` and
+  floored by `checked_div`. The agent receives `amount - fee`, so the
+  rounding favours the **agent (user)**; the platform never receives more
+  than the exact basis-point fee.
+- Fee plus agent payout always equals the released amount exactly (no units
+  created or destroyed).
+- `partial_release` applies the fee per call. Across N partial releases the
+  summed fees can be below the fee on the whole escrow by up to N - 1 units
+  (one unit = one stroop of the token). The escrow amount is decremented by the
+  gross released amount, so no dust is stranded: the final release drains the
+  escrow to zero.
+
 ### Access Control
 - `initialize`: no auth required (single-use, blocked on re-call).
 - `create_escrow`: `sender.require_auth()`.

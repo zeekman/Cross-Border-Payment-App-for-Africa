@@ -270,6 +270,19 @@ pub struct AgentEscrow {
 
 ---
 
+## Rounding
+
+- Platform fee = `amount * fee_bps / 10_000` (floored). The agent payout is
+  `amount - fee`, so rounding favours the **agent (user)**.
+- Insurance share = `fee * insurance_contribution_bps / 10_000` (floored). The
+  insurance fund receives the floored share and the fee pool receives
+  `fee - insurance`, so rounding favours the **fee pool**, not the insurance
+  fund. Insurance plus fee pool always equals the fee exactly.
+- Each release (`partial_confirm_payout` / `confirm_payout`) floors its own fee. Summed
+  over many partial releases, fees can be below the fee on the full escrow by
+  up to N - 1 units. Released amounts are tracked gross, so the escrow still
+  reaches `Completed` with no stranded remainder.
+
 ## Security Considerations
 
 - **Sender Protection**: 48-hour cancellation window ensures senders can recover funds if agent doesn't deliver

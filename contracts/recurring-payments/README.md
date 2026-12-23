@@ -52,6 +52,13 @@ Routing depends on whether a fee distributor is configured:
 sender, recipient, amount and timestamp so indexers can reconcile fees without
 recomputing them.
 
+### Rounding
+
+- `fee_amount = amount * fee_bps / 10_000`, floored. The recipient receives
+  `amount - fee_amount`, so rounding favours the **recipient (user)**; the
+  platform never collects more than the exact basis-point fee.
+- `fee_amount + net_amount == amount` exactly for every payment.
+
 ## Recipient validation
 
 `create_recurring_payment` and `update_recipient` reject payees that would
