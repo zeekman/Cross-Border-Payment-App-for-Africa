@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
@@ -64,7 +64,7 @@ export default function CloseAccount() {
         </div>
         <p className="text-xs text-gray-500 mb-3">
           Permanently close your Stellar account and transfer all XLM to another address. This is
-          irreversible.
+          irreversible. <Link to="/profile#privacy-export-title" className="text-primary-400 underline">Download your data before closing</Link>.
         </p>
         {showCloseAccount && (
           <form onSubmit={handleCloseAccount} className="space-y-3">

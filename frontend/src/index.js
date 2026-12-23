@@ -6,6 +6,8 @@ import './i18n';
 import App from './App';
 import { register as registerSW } from './serviceWorker';
 import { captureInstallPrompt } from './hooks/useInstallPrompt';
+import i18n from './i18n';
+import scrubSentryEvent from './utils/scrubSentryEvent';
 
 // FE-213: capture `beforeinstallprompt` before React mounts so it isn't missed.
 captureInstallPrompt();
@@ -15,6 +17,10 @@ Sentry.init({
   environment: process.env.NODE_ENV,
   enabled: !!process.env.REACT_APP_SENTRY_DSN,
   beforeSend(event) {
+    scrubSentryEvent(event);
+    event.tags = { ...event.tags, route: window.location.pathname };
+    event.release = process.env.REACT_APP_GIT_SHA || process.env.REACT_APP_RELEASE;
+    event.tags.locale = i18n.language;
     // Scrub sensitive request/form data
     if (event.request?.data) {
       const scrubFields = ['password', 'secret', 'privateKey', 'token', 'pin'];
