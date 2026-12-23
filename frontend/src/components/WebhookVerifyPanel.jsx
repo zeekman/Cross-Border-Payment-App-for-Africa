@@ -60,7 +60,51 @@ const HEADERS = {
   'X-AfriPay-Signature-v2': 'signature',
 };
 
-export default function WebhookVerifyPanel() {
+// Pretty-prints a recorded request body; returns null when none was recorded.
+export function prettyBody(payload) {
+  if (payload == null) return null;
+  let value = payload;
+  if (typeof payload === 'string') {
+    try {
+      value = JSON.parse(payload);
+    } catch {
+      return payload;
+    }
+  }
+  return JSON.stringify(value, null, 2);
+}
+
+function headerValue(headers, name) {
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === name.toLowerCase());
+  return key ? headers[key] : null;
+}
+
+// Shows a delivery's recorded signature and body so they can be checked against SNIPPETS.
+function PrefilledDelivery({ delivery, onClear }) {
+  const headers = delivery.request_headers || {};
+  const body = prettyBody(delivery.payload);
+  return (
+    <div className="bg-gray-800 rounded-xl p-3 space-y-2 text-xs" data-testid="verify-prefill">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-gray-300">
+          Delivery <span className="font-mono break-all">{delivery.event_id || delivery.id}</span>
+        </span>
+        <button type="button" onClick={onClear} className="shrink-0 text-gray-500 hover:text-gray-300">Clear</button>
+      </div>
+      <div>
+        <p className="font-mono text-gray-300">X-AfriPay-Signature-v2</p>
+        <p className="font-mono text-yellow-400 break-all">{headerValue(headers, 'X-AfriPay-Signature-v2') || 'Not recorded'}</p>
+      </div>
+      <div>
+        <p className="font-mono text-gray-300">X-AfriPay-Timestamp</p>
+        <p className="font-mono text-gray-400">{headerValue(headers, 'X-AfriPay-Timestamp') || 'Not recorded'}</p>
+      </div>
+      <pre className="bg-gray-900 rounded-lg p-2 text-gray-300 overflow-x-auto max-h-48"><code>{body || 'Request body was not recorded.'}</code></pre>
+    </div>
+  );
+}
+
+export default function WebhookVerifyPanel({ delivery = null, onClearDelivery = () => {} }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState('Node.js');
   const [copied, setCopied] = useState(false);
@@ -88,6 +132,7 @@ export default function WebhookVerifyPanel() {
       </dl>
       <p className="text-xs text-gray-400">{t('webhookVerify.tolerance')}</p>
       <p className="text-xs text-gray-400">{t('webhookVerify.dedupe')}</p>
+      {delivery && <PrefilledDelivery delivery={delivery} onClear={onClearDelivery} />}
       <div className="flex items-center gap-2">
         <div role="tablist" aria-label={t('webhookVerify.title')} className="flex gap-2 flex-1">
           {Object.keys(SNIPPETS).map((name) => (
