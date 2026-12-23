@@ -106,6 +106,12 @@ api.interceptors.request.use((config) => {
   const csrfMatch = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
   if (csrfMatch) config.headers['X-CSRF-Token'] = decodeURIComponent(csrfMatch[1]);
 
+  // Correlate each call with backend logs. Guarded because randomUUID is only
+  // available in secure contexts (https / localhost).
+  if (!config.headers['X-Request-Id'] && typeof crypto !== 'undefined' && crypto.randomUUID) {
+    config.headers['X-Request-Id'] = crypto.randomUUID();
+  }
+
   return config;
 });
 

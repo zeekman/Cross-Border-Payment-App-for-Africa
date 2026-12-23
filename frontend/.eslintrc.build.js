@@ -19,6 +19,18 @@ module.exports = {
     ],
     'no-undef': 'error',
     'no-unreachable': 'error',
+    // FE-1707: utils/api.js is the single HTTP client. api/client.js was removed.
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          {
+            group: ['**/api/client', '**/api/client.js'],
+            message: 'api/client.js was removed. Import the single HTTP client from utils/api instead.',
+          },
+        ],
+      },
+    ],
     'no-dupe-keys': 'error',
     'no-redeclare': 'error',
     'import/first': 'error',

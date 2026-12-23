@@ -31,6 +31,18 @@ module.exports = {
         message: 'Do not format amounts with toFixed() in JSX. Use useFormatters() (formatFiat/formatCrypto) so numbers follow the active locale.',
       },
     ],
+    // FE-1707: utils/api.js is the single HTTP client. api/client.js was removed.
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          {
+            group: ['**/api/client', '**/api/client.js'],
+            message: 'api/client.js was removed. Import the single HTTP client from utils/api instead.',
+          },
+        ],
+      },
+    ],
     'react/jsx-filename-extension': [1, { extensions: ['.jsx', '.js'] }],
     'react/react-in-jsx-scope': 'off',
     'react/prop-types': 'off',
