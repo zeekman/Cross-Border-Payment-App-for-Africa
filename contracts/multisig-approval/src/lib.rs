@@ -429,6 +429,50 @@ impl MultisigContract {
         proposal
     }
 
+    /// Get paginated transaction proposal IDs.
+    pub fn get_proposals(env: Env, start: u32, limit: u32) -> Vec<u64> {
+        Self::bump_instance(&env);
+        let total: u64 = env.storage().instance().get(&DataKey::TxCounter).unwrap_or(0);
+        let cap = limit.min(100);
+        let actual_start = (start as u64).min(total);
+        let actual_end = actual_start.saturating_add(cap as u64).min(total);
+        let mut result = Vec::new(&env);
+        for id in actual_start..actual_end {
+            if env.storage().persistent().has(&DataKey::Proposal(id)) {
+                result.push_back(id);
+            }
+        }
+        result
+    }
+
+    pub fn get_all_proposals(env: Env, start: u32, limit: u32) -> Vec<u64> {
+        Self::get_proposals(env, start, limit)
+    }
+
+    /// Get paginated IDs of transaction proposals with Pending status.
+    pub fn get_pending_proposals(env: Env, start: u32, limit: u32) -> Vec<u64> {
+        Self::bump_instance(&env);
+        let total: u64 = env.storage().instance().get(&DataKey::TxCounter).unwrap_or(0);
+        let mut pending = Vec::new(&env);
+        for id in 0..total {
+            if let Some(proposal) = env.storage().persistent().get(&DataKey::Proposal(id)) {
+                if proposal.status == TxStatus::Pending {
+                    pending.push_back(id);
+                }
+            }
+        }
+        let cap = limit.min(100);
+        let actual_start = (start as u64).min(pending.len() as u64);
+        let actual_end = actual_start.saturating_add(cap as u64).min(pending.len() as u64);
+        let mut result = Vec::new(&env);
+        for i in actual_start..actual_end {
+            if let Some(id) = pending.get(i as u32) {
+                result.push_back(id);
+            }
+        }
+        result
+    }
+
     /// Publicly callable TTL extension for a long-lived proposal record
     /// (issue #1611). Anyone may call this to keep a pending proposal alive
     /// past its original TTL without waiting for a vote or read.
@@ -567,6 +611,45 @@ impl MultisigContract {
             .expect("quorum proposal not found");
         Self::bump_persistent(&env, &DataKey::QuorumProposal(id));
         proposal
+    }
+
+    /// Get paginated quorum-change proposal IDs.
+    pub fn get_quorum_proposals(env: Env, start: u32, limit: u32) -> Vec<u64> {
+        Self::bump_instance(&env);
+        let total: u64 = env.storage().instance().get(&DataKey::QuorumCounter).unwrap_or(0);
+        let cap = limit.min(100);
+        let actual_start = (start as u64).min(total);
+        let actual_end = actual_start.saturating_add(cap as u64).min(total);
+        let mut result = Vec::new(&env);
+        for id in actual_start..actual_end {
+            if env.storage().persistent().has(&DataKey::QuorumProposal(id)) {
+                result.push_back(id);
+            }
+        }
+        result
+    }
+
+    pub fn get_pending_quorum_proposals(env: Env, start: u32, limit: u32) -> Vec<u64> {
+        Self::bump_instance(&env);
+        let total: u64 = env.storage().instance().get(&DataKey::QuorumCounter).unwrap_or(0);
+        let mut pending = Vec::new(&env);
+        for id in 0..total {
+            if let Some(proposal) = env.storage().persistent().get(&DataKey::QuorumProposal(id)) {
+                if proposal.status == TxStatus::Pending {
+                    pending.push_back(id);
+                }
+            }
+        }
+        let cap = limit.min(100);
+        let actual_start = (start as u64).min(pending.len() as u64);
+        let actual_end = actual_start.saturating_add(cap as u64).min(pending.len() as u64);
+        let mut result = Vec::new(&env);
+        for i in actual_start..actual_end {
+            if let Some(id) = pending.get(i as u32) {
+                result.push_back(id);
+            }
+        }
+        result
     }
 
     /// Update the proposal TTL (time-to-live). Only admin may call this.
