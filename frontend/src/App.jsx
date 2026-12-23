@@ -5,7 +5,7 @@ import { AuthProvider, useAuth, logoutState } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { CurrencyProvider } from "./context/CurrencyContext";
 import { WalletProvider } from "./context/WalletContext";
-import { DataSaverProvider } from "./context/DataSaverContext";
+import { DataSaverProvider, useDataSaver } from "./context/DataSaverContext";
 import OfflineBanner from "./components/OfflineBanner";
 
 import Welcome from "./pages/Welcome";
@@ -18,19 +18,10 @@ import { ConfirmProvider } from "./context/ConfirmContext";
 import Dashboard from "./pages/Dashboard";
 import SendMoney from "./pages/SendMoney";
 import ReceiveMoney from "./pages/ReceiveMoney";
-import SaveMoney from "./pages/SaveMoney";
 import RequestMoney from "./pages/RequestMoney";
-import ScheduledPayments from "./pages/ScheduledPayments";
 import TransactionHistory from "./pages/TransactionHistory";
 import TransactionDetail from "./pages/TransactionDetail";
 import Profile from "./pages/Profile";
-import KYCVerification from "./pages/KYCVerification";
-import BusinessSettings from "./pages/BusinessSettings";
-import Webhooks from "./pages/Webhooks";
-import Referrals from "./pages/Referrals";
-import Sessions from "./pages/Sessions";
-import Escrow from "./pages/Escrow";
-import SupportTicket from "./pages/SupportTicket";
 import NotFound from "./pages/NotFound";
 import Layout from "./components/Layout";
 import AppLock from "./components/AppLock";
@@ -56,6 +47,63 @@ const AdminSupport = React.lazy(() => import("./pages/admin/AdminSupport"));
 const Disputes = React.lazy(() => import("./pages/Disputes"));
 const OpenDispute = React.lazy(() => import("./pages/OpenDispute"));
 const DisputeDetail = React.lazy(() => import("./pages/DisputeDetail"));
+
+// #1711: remaining heavy routes are code-split too.
+const SaveMoney = React.lazy(() => import("./pages/SaveMoney"));
+const ScheduledPayments = React.lazy(() => import("./pages/ScheduledPayments"));
+const KYCVerification = React.lazy(() => import("./pages/KYCVerification"));
+const BusinessSettings = React.lazy(() => import("./pages/BusinessSettings"));
+const Webhooks = React.lazy(() => import("./pages/Webhooks"));
+const Referrals = React.lazy(() => import("./pages/Referrals"));
+const Sessions = React.lazy(() => import("./pages/Sessions"));
+const Escrow = React.lazy(() => import("./pages/Escrow"));
+const SupportTicket = React.lazy(() => import("./pages/SupportTicket"));
+
+// Route module loaders, reused for idle/hover prefetching.
+const routeLoaders = {
+  "/save": () => import("./pages/SaveMoney"),
+  "/scheduled": () => import("./pages/ScheduledPayments"),
+  "/kyc": () => import("./pages/KYCVerification"),
+  "/business": () => import("./pages/BusinessSettings"),
+  "/webhooks": () => import("./pages/Webhooks"),
+  "/referrals": () => import("./pages/Referrals"),
+  "/sessions": () => import("./pages/Sessions"),
+  "/escrow": () => import("./pages/Escrow"),
+  "/analytics": () => import("./pages/Analytics"),
+  "/batch-payments": () => import("./pages/BatchPayment"),
+  "/ramp": () => import("./pages/Ramp"),
+  "/swap": () => import("./pages/Swap"),
+  "/disputes": () => import("./pages/Disputes"),
+};
+
+const prefetched = new Set();
+
+/**
+ * Prefetch a route chunk once. Never runs when Data Saver is on, so users on
+ * prepaid data / 2G-3G connections only download a chunk when they open it.
+ */
+function prefetchRoute(path, dataSaver) {
+  if (dataSaver) return;
+  const loader = routeLoaders[path];
+  if (!loader || prefetched.has(path)) return;
+  prefetched.add(path);
+  loader().catch(() => prefetched.delete(path));
+}
+
+// Prefetch the most likely next routes once the browser is idle.
+function useIdlePrefetch(paths, dataSaver) {
+  useEffect(() => {
+    if (dataSaver) return undefined;
+    const run = () => paths.forEach((p) => prefetchRoute(p, dataSaver));
+    if (typeof window === "undefined") return undefined;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(run, { timeout: 3000 });
+      return () => window.cancelIdleCallback?.(id);
+    }
+    const id = setTimeout(run, 1500);
+    return () => clearTimeout(id);
+  }, [paths, dataSaver]);
+}
 
 const LoadingFallback = () => (
   <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950">
@@ -127,6 +175,13 @@ function OnboardingRoute({ children }) {
 
 function AppRoutes() {
   const location = useLocation();
+  const { dataSaver } = useDataSaver();
+
+  // Warm the chunks a user is most likely to open next, on idle only.
+  useIdlePrefetch(
+    ["/send", "/receive", "/history", "/analytics", "/scheduled", "/save"],
+    dataSaver
+  );
 
   return (
     <ErrorBoundary key={location.pathname}>
