@@ -55,7 +55,11 @@ function ExportSection() {
       setRequested(true);
       loadExports();
     } catch (err) {
-      toast.error(getErrorMessage(err, t, 'errors.export_failed'));
+      if (err.response?.status === 429) {
+        toast.error(t('privacy.export.rateLimited', 'You can request another export in 18 hours.'));
+      } else {
+        toast.error(getErrorMessage(err, t, 'errors.export_failed'));
+      }
     } finally {
       setBusy(false);
     }
@@ -87,9 +91,19 @@ function ExportSection() {
             <li key={x.id} className="flex justify-between text-xs text-gray-400">
               <span>{new Date(x.created_at).toLocaleString()}</span>
               <span>
-                {x.status === 'ready' && x.expires_at
-                  ? t('privacy.export.expires', { date: new Date(x.expires_at).toLocaleDateString() })
-                  : t(`privacy.export.status_${x.status}`, { defaultValue: x.status })}
+                {x.status === 'ready' && x.expires_at ? (
+                  <>
+                    <span>{t('privacy.export.expires', { date: new Date(x.expires_at).toLocaleDateString() })}</span>
+                    {x.download_url && <a className="ms-2 text-primary-400 underline" href={x.download_url}>{t('privacy.export.download', 'Download')}</a>}
+                  </>
+                ) : (
+                  <>
+                    {t(`privacy.export.status_${x.status}`, { defaultValue: x.status })}
+                    {x.status === 'failed' && (
+                      <button type="button" onClick={requestExport} className="ms-2 text-primary-400 underline">{t('privacy.export.retry', 'Retry')}</button>
+                    )}
+                  </>
+                )}
               </span>
             </li>
           ))}

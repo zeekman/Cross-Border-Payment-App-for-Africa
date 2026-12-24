@@ -8,6 +8,7 @@ import { usePushNotifications } from '../hooks/usePushNotifications';
 import { useStellarStatus } from '../hooks/useStellarStatus';
 import NotificationBell from './NotificationBell';
 import { useDataSaver } from '../context/DataSaverContext';
+import ErrorBoundary from './ErrorBoundary';
 
 const navItems = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Home' },
@@ -179,7 +180,9 @@ export default function Layout() {
       {/* Page content */}
       <main className="flex-1 overflow-y-auto pb-24">
         <div key={location.pathname} className="page-transition">
-          <Outlet />
+          <ErrorBoundary key={location.pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </div>
       </main>
 

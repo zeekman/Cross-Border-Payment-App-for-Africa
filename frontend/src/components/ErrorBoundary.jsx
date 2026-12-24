@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/react';
 import React, { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { withTranslation } from 'react-i18next';
 
 class ErrorBoundary extends React.Component {
@@ -48,6 +49,8 @@ class ErrorBoundary extends React.Component {
     window.location.reload();
   };
 
+  handleReset = () => this.setState({ hasError: false, eventId: null, feedbackText: '', feedbackSubmitted: false });
+
   render() {
     if (this.state.hasError) {
       const { feedbackSubmitted, feedbackSubmitting, feedbackText } = this.state;
@@ -63,11 +66,12 @@ class ErrorBoundary extends React.Component {
                 <p className="text-primary-400 font-semibold">{t('shared.thankYou', 'Thank you for your feedback!')}</p>
                 <p className="text-gray-400 text-sm mt-1">{t('shared.thankYouSub', 'Your report helps us improve AfriPay.')}</p>
                 <button
-                  onClick={this.handleRefresh}
+                  onClick={this.handleReset}
                   className="mt-4 bg-primary-500 hover:bg-primary-600 text-white font-semibold py-2.5 px-6 rounded-xl text-sm transition-colors"
                 >
-                  {t('shared.refresh', 'Refresh Page')}
+                  {t('shared.tryAgain', 'Try again')}
                 </button>
+                <Link to="/dashboard" className="mt-4 inline-block text-sm text-primary-400 underline">{t('nav.dashboard', 'Go to dashboard')}</Link>
               </div>
             ) : (
               <div className="bg-gray-900 rounded-2xl p-6 text-left">
@@ -85,17 +89,18 @@ class ErrorBoundary extends React.Component {
                 />
                 <div className="flex gap-2 mt-4">
                   <button
-                    onClick={this.handleRefresh}
+                    onClick={this.handleReset}
                     className="flex-1 py-2.5 rounded-xl bg-gray-800 text-gray-400 text-sm hover:text-white transition-colors"
                   >
-                    {t('shared.refresh', 'Refresh Page')}
+                    {t('shared.tryAgain', 'Try again')}
                   </button>
+                  <Link to="/dashboard" className="flex-1 py-2.5 rounded-xl bg-gray-800 text-center text-gray-300 text-sm" >{t('nav.dashboard', 'Go to dashboard')}</Link>
                   <button
                     onClick={this.handleFeedbackSubmit}
                     disabled={feedbackSubmitting}
                     className="flex-1 py-2.5 rounded-xl bg-primary-500 hover:bg-primary-600 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
                   >
-                    {feedbackSubmitting ? t('shared.sending', 'Sending...') : t('shared.sendReport', 'Send Report')}
+                    {feedbackSubmitting ? t('shared.sending', 'Sending...') : t('shared.sendReport', 'Report a problem')}
                   </button>
                 </div>
               </div>
